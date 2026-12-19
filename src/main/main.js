@@ -1,7 +1,10 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const fs = require('fs');
 const path = require('path');
 
+const pkg = require('../../package.json');
 const { detectConnectedKindles, ejectKindleDrive } = require('../core/deviceDetector');
+const { inspectMtpStorage } = require('../core/mtpOperations');
 const { getModelsList, identifyModelBySerial, setKindlesCatalog } = require('../core/modelsCatalog');
 const {
   applySyncedMethodGuide,
@@ -15,10 +18,10 @@ const {
   syncOfficialCatalog,
 } = require('../core/officialSync');
 const {
-  cleanFillerFiles,
-  cleanStrayUpdateFiles,
-  fillKindleStorage,
-} = require('../core/usbOperations');
+  cleanFillersAny,
+  cleanStrayUpdatesAny,
+  fillStorageAny,
+} = require('../core/kindleTransport');
 const { runAutomatedAdBreak } = require('../core/adbreakHelper');
 const {
   installKoreaderUsb,
@@ -27,6 +30,23 @@ const {
   installUniversalHotfix,
   installUsbJailbreakPayload,
 } = require('../core/postJailbreak');
+const {
+  createKindleBackup,
+  exportDiagnosticsBundle,
+  getDeviceState,
+  listBackups,
+  restoreKindleBackup,
+  updateDeviceState,
+  verifyUpdateBinFile,
+} = require('../core/deviceVault');
+const {
+  RECOMMENDED_KOPLUGINS,
+  createCustomScriptlet,
+  installKoPluginFromRepo,
+  installShadowCleanupScriptlet,
+} = require('../core/homebrewExtras');
+const { runExpressPostJailbreak, runExpressPreJailbreak } = require('../core/autoPilot');
+const { checkForAppUpdate } = require('../core/selfUpdater');
 
 let mainWindow = null;
 let fillAbortController = null;
@@ -38,6 +58,7 @@ function getWorkPaths() {
     workDir: base,
     backupDir: path.join(base, 'backups'),
     syncDir: path.join(base, 'official-sync'),
+    stateFilePath: path.join(base, 'device-state.json'),
   };
 }
 
@@ -69,13 +90,15 @@ function loadInitialSyncedCatalog() {
 }
 
 function createWindow() {
+  const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 830,
-    minWidth: 960,
-    minHeight: 680,
-    backgroundColor: '#0e1116',
-    title: 'KindleCrack — Automated kindlemodding.org Assistant',
+    width: 1220,
+    height: 850,
+    minWidth: 980,
+    minHeight: 700,
+    backgroundColor: '#0d1015',
+    title: `KindleCrack v${pkg.version} — Automated kindlemodding.org Assistant`,
+    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -100,10 +123,15 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-// --- IPC Handlers ---
+// --- Device & Dialog Handlers ---
 
-ipcMain.handle('device:detect', async () => {
-  return detectConnectedKindles();
+ipcMain.handle('device:detect', async () => detectConnectedKindles());
+
+ipcMain.handle('device:inspectMtp', async () => {
+  sendLog('info', 'Inspecting MTP Kindle Internal Storage...');
+  const res = await inspectMtpStorage();
+  sendLog('success', `MTP storage ready: ${res.deviceName} (${res.entries.length} root items).`);
+  return res;
 });
 
 ipcMain.handle('device:eject', async (_e, driveLetter) => {
@@ -121,21 +149,26 @@ ipcMain.handle('dialog:pickDirectory', async () => {
   return result.canceled ? null : result.filePaths[0];
 });
 
-ipcMain.handle('catalog:identifySerial', (_e, serial) => {
-  return identifyModelBySerial(serial);
+ipcMain.handle('dialog:pickBinFile', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select Kindle Firmware / Update .bin File',
+    filters: [{ name: 'Kindle Update Package', extensions: ['bin'] }],
+    properties: ['openFile'],
+  });
+  return result.canceled ? null : result.filePaths[0];
 });
 
-ipcMain.handle('catalog:matchJailbreaks', (_e, profile) => {
-  return findMatchingJailbreaks(profile);
-});
+// --- Catalog & Official Sync ---
 
-ipcMain.handle('catalog:getAll', () => {
-  return {
-    models: getModelsList(),
-    methods: getAllMethods(),
-    lastSyncedAt,
-  };
-});
+ipcMain.handle('catalog:identifySerial', (_e, serial) => identifyModelBySerial(serial));
+ipcMain.handle('catalog:matchJailbreaks', (_e, profile) => findMatchingJailbreaks(profile));
+
+ipcMain.handle('catalog:getAll', () => ({
+  models: getModelsList(),
+  methods: getAllMethods(),
+  lastSyncedAt,
+  appVersion: pkg.version,
+}));
 
 ipcMain.handle('catalog:syncOfficial', async () => {
   const { syncDir } = getWorkPaths();
@@ -150,11 +183,7 @@ ipcMain.handle('catalog:syncOfficial', async () => {
     'success',
     `Synced ${methods.length} official break(s) and ${models.length} model definitions from official repo.`
   );
-  return {
-    models,
-    methods,
-    lastSyncedAt,
-  };
+  return { models, methods, lastSyncedAt, appVersion: pkg.version };
 });
 
 ipcMain.handle('catalog:fetchGuide', async (_e, methodId) => {
@@ -172,23 +201,52 @@ ipcMain.handle('catalog:fetchGuide', async (_e, methodId) => {
   }
 });
 
-ipcMain.handle('usb:cleanStrayUpdates', async (_e, rootPath) => {
-  sendLog('info', `Scanning ${rootPath} for stray update*.bin files...`);
-  const res = cleanStrayUpdateFiles(rootPath);
+// --- Express Auto-Pilot ---
+
+ipcMain.handle('autopilot:pre', async (_e, { target, profile }) => {
+  fillAbortController = new AbortController();
+  const paths = getWorkPaths();
+  try {
+    return await runExpressPreJailbreak(target, profile, {
+      ...paths,
+      signal: fillAbortController.signal,
+      onProgress: (p) => sendProgress('fill', p),
+      onLog: (msg) => sendLog('info', msg),
+    });
+  } finally {
+    fillAbortController = null;
+  }
+});
+
+ipcMain.handle('autopilot:post', async (_e, { target, options }) => {
+  const paths = getWorkPaths();
+  return runExpressPostJailbreak(target, options, {
+    ...paths,
+    onLog: (msg) => sendLog('info', msg),
+  });
+});
+
+// --- USB & MTP Step Handlers ---
+
+ipcMain.handle('usb:cleanStrayUpdates', async (_e, target) => {
+  sendLog('info', 'Scanning Kindle root for stray update*.bin files...');
+  const res = await cleanStrayUpdatesAny(target);
   if (res.removed.length > 0) {
     sendLog('success', `Removed stray update file(s): ${res.removed.join(', ')}`);
   } else {
-    sendLog('info', 'No stray update files found on Kindle root.');
+    sendLog('info', 'No stray update files found.');
   }
   return res;
 });
 
-ipcMain.handle('usb:fillStorage', async (_e, { rootPath, reserveMb }) => {
+ipcMain.handle('usb:fillStorage', async (_e, { target, reserveMb }) => {
   fillAbortController = new AbortController();
+  const { workDir } = getWorkPaths();
   sendLog('info', `Starting OTA-blocker storage fill (leaving ${reserveMb} MB free)...`);
   try {
-    const res = await fillKindleStorage(rootPath, {
+    const res = await fillStorageAny(target, {
       reserveMb,
+      workDir,
       signal: fillAbortController.signal,
       onProgress: (p) => sendProgress('fill', p),
     });
@@ -211,15 +269,15 @@ ipcMain.handle('usb:cancelFill', () => {
   return { cancelled: true };
 });
 
-ipcMain.handle('usb:cleanFillers', async (_e, rootPath) => {
-  sendLog('info', `Cleaning KindleCrack filler files from ${rootPath}...`);
-  const res = cleanFillerFiles(rootPath);
-  const mb = Math.round(res.freedBytes / (1024 * 1024));
+ipcMain.handle('usb:cleanFillers', async (_e, target) => {
+  sendLog('info', 'Cleaning KindleCrack filler files...');
+  const res = await cleanFillersAny(target);
+  const mb = Math.round((res.freedBytes || 0) / (1024 * 1024));
   sendLog('success', `Removed ${res.removed.length} filler file(s), freed ${mb} MB.`);
   return res;
 });
 
-ipcMain.handle('jb:runUsb', async (_e, { methodId, rootPath }) => {
+ipcMain.handle('jb:runUsb', async (_e, { methodId, target }) => {
   const method = getAllMethods().find((m) => m.id === methodId);
   if (!method) throw new Error(`Unknown jailbreak method: ${methodId}`);
 
@@ -229,12 +287,15 @@ ipcMain.handle('jb:runUsb', async (_e, { methodId, rootPath }) => {
   };
 
   if (method.automationType === 'usb-adbreak') {
-    const res = await runAutomatedAdBreak(rootPath, ctx);
+    if (!target?.rootPath) {
+      throw new Error('AdBreak .assets injection requires USB Mass Storage mode.');
+    }
+    const res = await runAutomatedAdBreak(target.rootPath, ctx);
     sendLog('success', `AdBreak ${res.tag} ready on Kindle!`);
     return res;
   }
 
-  const res = await installUsbJailbreakPayload(method, rootPath, ctx);
+  const res = await installUsbJailbreakPayload(method, target, ctx);
   if (res.mode === 'external-helper') {
     const openTarget = res.exePath || res.extractedDir;
     shell.showItemInFolder(openTarget);
@@ -246,32 +307,115 @@ ipcMain.handle('jb:runUsb', async (_e, { methodId, rootPath }) => {
   return res;
 });
 
-ipcMain.handle('post:hotfix', async (_e, rootPath) => {
+ipcMain.handle('post:hotfix', async (_e, target) => {
   const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
-  const res = await installUniversalHotfix(rootPath, ctx);
+  const res = await installUniversalHotfix(target, ctx);
   sendLog('success', `Hotfix ${res.tag} ready on Kindle.`);
   return res;
 });
 
-ipcMain.handle('post:kualMrpi', async (_e, { rootPath, firmware }) => {
+ipcMain.handle('post:kualMrpi', async (_e, { target, firmware }) => {
   const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
-  const res = await installKualAndMrpi(rootPath, { firmware, ...ctx });
+  const res = await installKualAndMrpi(target, { firmware, ...ctx });
   sendLog('success', 'KUAL + MRPI files installed to Kindle.');
   return res;
 });
 
-ipcMain.handle('post:otaBlocker', async (_e, { rootPath, firmware }) => {
+ipcMain.handle('post:otaBlocker', async (_e, { target, firmware }) => {
   const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
-  const res = await installOtaBlocker(rootPath, { firmware, ...ctx });
+  const res = await installOtaBlocker(target, { firmware, ...ctx });
   sendLog('success', `OTA blocker (${res.method}) applied.`);
   return res;
 });
 
-ipcMain.handle('post:koreader', async (_e, { rootPath, firmware }) => {
+ipcMain.handle('post:koreader', async (_e, { target, firmware }) => {
   const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
-  const res = await installKoreaderUsb(rootPath, { firmware, ...ctx });
+  const res = await installKoreaderUsb(target, { firmware, ...ctx });
   sendLog('success', `KOReader ${res.tag} (${res.variant}) installed.`);
   return res;
+});
+
+// --- Vault, Backups, Verifier & Extras ---
+
+ipcMain.handle('vault:getState', (_e, serial) => {
+  const { stateFilePath } = getWorkPaths();
+  return getDeviceState(stateFilePath, serial);
+});
+
+ipcMain.handle('vault:updateState', (_e, { serial, patch }) => {
+  const { stateFilePath } = getWorkPaths();
+  return updateDeviceState(stateFilePath, serial, patch);
+});
+
+ipcMain.handle('vault:backup', (_e, { rootPath, serial }) => {
+  const { backupDir, stateFilePath } = getWorkPaths();
+  sendLog('info', 'Backing up Kindle modding files...');
+  const res = createKindleBackup(rootPath, backupDir, serial);
+  updateDeviceState(stateFilePath, serial, { lastBackupPath: res.backupPath });
+  sendLog('success', `Backup saved (${res.backedUp.join(', ') || 'empty'}) at ${res.backupPath}`);
+  return res;
+});
+
+ipcMain.handle('vault:listBackups', () => {
+  const { backupDir } = getWorkPaths();
+  return listBackups(backupDir);
+});
+
+ipcMain.handle('vault:restore', (_e, { backupDir, rootPath }) => {
+  sendLog('info', `Restoring backup from ${backupDir}...`);
+  const res = restoreKindleBackup(backupDir, rootPath);
+  sendLog('success', `Restored ${res.filesCopied} file(s) to Kindle.`);
+  return res;
+});
+
+ipcMain.handle('vault:verifyBin', (_e, { binPath, model }) => {
+  const res = verifyUpdateBinFile(binPath, model);
+  if (res.warnings.length > 0) {
+    sendLog('warn', `Update .bin warnings: ${res.warnings.join(' ')}`);
+  } else {
+    sendLog('success', `Verified ${res.fileName}: ${res.magic} (${res.magicDescription})`);
+  }
+  return res;
+});
+
+ipcMain.handle('vault:exportDiagnostics', async (_e, payload) => {
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: 'Export KindleCrack Diagnostics Bundle',
+    defaultPath: `KindleCrack-Diagnostics-${new Date().toISOString().slice(0, 10)}.zip`,
+    filters: [{ name: 'Zip Archive', extensions: ['zip'] }],
+  });
+  if (result.canceled || !result.filePath) return null;
+  const res = exportDiagnosticsBundle(result.filePath, {
+    ...payload,
+    appVersion: pkg.version,
+  });
+  sendLog('success', `Diagnostics bundle exported to ${res.path}`);
+  return res;
+});
+
+ipcMain.handle('extras:catalog', () => ({ koplugins: RECOMMENDED_KOPLUGINS }));
+
+ipcMain.handle('extras:shadowCleanup', async (_e, target) => {
+  const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
+  return installShadowCleanupScriptlet(target, ctx);
+});
+
+ipcMain.handle('extras:createScriptlet', async (_e, { target, ...opts }) => {
+  const { workDir } = getWorkPaths();
+  const res = await createCustomScriptlet(target, { ...opts, workDir });
+  sendLog('success', `Scriptlet "${res.fileName}" copied to Kindle documents/.`);
+  return res;
+});
+
+ipcMain.handle('extras:koplugin', async (_e, { target, pluginId }) => {
+  const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
+  return installKoPluginFromRepo(target, pluginId, ctx);
+});
+
+// --- Self Update & Shell ---
+
+ipcMain.handle('app:checkUpdate', async () => {
+  return checkForAppUpdate(pkg.version);
 });
 
 ipcMain.handle('shell:openExternal', (_e, url) => {

@@ -316,6 +316,51 @@ code {
   gap: 12px;
 }
 
+.row-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.url-banner {
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.big-url {
+  font-size: 14px;
+  color: #93c5fd;
+  padding: 4px 8px;
+  word-break: break-all;
+}
+
+.compact-input {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 7px;
+  padding: 7px 9px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  width: 100%;
+}
+
+.compact-input:focus {
+  border-color: var(--accent);
+}
+
+#updateBannerBtn {
+  cursor: pointer;
+  border-color: var(--success);
+  color: #86efac;
+}
+
 .btn {
   border: 1px solid transparent;
   border-radius: 7px;

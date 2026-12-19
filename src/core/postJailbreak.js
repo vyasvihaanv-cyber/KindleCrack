@@ -2,10 +2,10 @@ const fs = require('fs');
 const path = require('path');
 const { compareFirmware } = require('./versionUtils');
 const {
-  assertSafeKindleRoot,
-  copyRecursiveSync,
-  createLegacyOtaBlocker,
-} = require('./usbOperations');
+  copyPayloadToKindle,
+  createLegacyOtaBlockerAny,
+  resolveTarget,
+} = require('./kindleTransport');
 const {
   downloadFile,
   extractArchive,
@@ -17,36 +17,37 @@ const USER_AGENT = 'KindleCrack/1.0 (https://kindlemodding.org companion)';
 
 /**
  * Fetch a page from kindlemodding.org and extract matching download URLs.
- * Keeps mirror links resilient to upstream snapshot updates.
  * @param {string} pageUrl
  * @param {RegExp} linkPattern
  * @returns {Promise<string[]>}
  */
 async function scrapeKindleModdingLinks(pageUrl, linkPattern) {
-  const res = await fetch(pageUrl, { headers: { 'User-Agent': USER_AGENT } });
-  if (!res.ok) return [];
-  const html = await res.text();
-  const matches = [];
-  const hrefRegex = /href=["']([^"']+)["']/gi;
-  let m;
-  while ((m = hrefRegex.exec(html)) !== null) {
-    const href = m[1];
-    if (linkPattern.test(href)) {
-      const resolved = href.startsWith('http') ? href : new URL(href, pageUrl).toString();
-      if (!matches.includes(resolved)) matches.push(resolved);
+  try {
+    const res = await fetch(pageUrl, { headers: { 'User-Agent': USER_AGENT } });
+    if (!res.ok) return [];
+    const html = await res.text();
+    const matches = [];
+    const hrefRegex = /href=["']([^"']+)["']/gi;
+    let m;
+    while ((m = hrefRegex.exec(html)) !== null) {
+      const href = m[1];
+      if (linkPattern.test(href)) {
+        const resolved = href.startsWith('http') ? href : new URL(href, pageUrl).toString();
+        if (!matches.includes(resolved)) matches.push(resolved);
+      }
     }
+    return matches;
+  } catch {
+    return [];
   }
-  return matches;
 }
 
 /**
  * Download & stage a jailbreak payload (GitHub release or direct archive URL),
  * or download & extract an external helper (like Shadow / SpringBreak) on PC.
- * @param {object} method Catalog method object
- * @param {string | null} kindleRoot
- * @param {object} context { workDir, onLog }
+ * Supports both Mass Storage and MTP targets.
  */
-async function installUsbJailbreakPayload(method, kindleRoot, context) {
+async function installUsbJailbreakPayload(method, target, context) {
   const log = typeof context.onLog === 'function' ? context.onLog : () => {};
   const src = method.payloadSource;
   if (!src) {
@@ -107,12 +108,10 @@ async function installUsbJailbreakPayload(method, kindleRoot, context) {
     };
   }
 
-  const safeRoot = assertSafeKindleRoot(kindleRoot);
-  const targetDir = src.targetSubdir ? path.join(safeRoot, src.targetSubdir) : safeRoot;
-
-  log(`Copying files (including hidden dotfiles) to ${targetDir}...`);
-  const stats = copyRecursiveSync(payloadDir, targetDir);
-  log(`Copied ${stats.filesCopied} file(s) across ${stats.dirsCreated} folder(s).`);
+  const resolvedTarget = resolveTarget(target);
+  log(`Copying files (including hidden dotfiles) to Kindle (${resolvedTarget.mode})...`);
+  const stats = await copyPayloadToKindle(resolvedTarget, payloadDir, src.targetSubdir || '');
+  log(`Copied ${method.name} payload (${stats.filesCopied} file(s) / ${resolvedTarget.mode}).`);
 
   return {
     mode: 'usb-payload',
@@ -124,11 +123,9 @@ async function installUsbJailbreakPayload(method, kindleRoot, context) {
 
 /**
  * Download and copy Update_hotfix_universal.bin from KindleModding/Hotfix to Kindle root.
- * @param {string} kindleRoot
- * @param {object} context { workDir, onLog }
  */
-async function installUniversalHotfix(kindleRoot, context) {
-  const safeRoot = assertSafeKindleRoot(kindleRoot);
+async function installUniversalHotfix(target, context) {
+  const resolvedTarget = resolveTarget(target);
   const log = typeof context.onLog === 'function' ? context.onLog : () => {};
 
   log('Resolving latest KindleModding/Hotfix release...');
@@ -142,34 +139,34 @@ async function installUniversalHotfix(kindleRoot, context) {
   log(`Downloading ${asset.name} (${asset.tag})...`);
   await downloadFile(asset.downloadUrl, cachePath);
 
-  const destPath = path.join(safeRoot, asset.name);
-  fs.copyFileSync(cachePath, destPath);
-  log(`Copied ${asset.name} to ${destPath}. Next: Settings -> Update Your Kindle, then run the Hotfix booklet.`);
+  const stageHotfix = path.join(context.workDir, 'staging', 'hotfix');
+  fs.mkdirSync(stageHotfix, { recursive: true });
+  const stagedBin = path.join(stageHotfix, asset.name);
+  fs.copyFileSync(cachePath, stagedBin);
+
+  await copyPayloadToKindle(resolvedTarget, stagedBin, '');
+  log(`Copied ${asset.name} to Kindle root. Next: Settings -> Update Your Kindle, then run the Hotfix booklet.`);
 
   return {
     tag: asset.tag,
     fileName: asset.name,
-    destPath,
   };
 }
 
 /**
  * Download and install MRPI + KUAL onto the Kindle root.
- * Resolves official links directly from kindlemodding.org/jailbreaking/post-jailbreak/.
- * @param {string} kindleRoot
- * @param {object} options { firmware, workDir, onLog }
  */
-async function installKualAndMrpi(kindleRoot, options) {
-  const safeRoot = assertSafeKindleRoot(kindleRoot);
+async function installKualAndMrpi(target, options) {
+  const resolvedTarget = resolveTarget(target);
   const log = typeof options.onLog === 'function' ? options.onLog : () => {};
   const firmware = options.firmware || '5.16.0';
   const useCoplate = compareFirmware(firmware, '5.9.0') !== -1;
+  const isKhf = compareFirmware(firmware, '5.16.3') >= 0;
 
-  log('Fetching official MRPI & KUAL links from kindlemodding.org...');
+  log('Resolving official MRPI & KUAL packages from kindlemodding.org...');
   const pages = [
-    'https://kindlemodding.org/jailbreaking/post-jailbreak/kual-mrpi.html',
+    'https://kindlemodding.org/jailbreaking/Legacy/post-jailbreak/installing-kual-mrpi/',
     'https://kindlemodding.org/jailbreaking/post-jailbreak/kual-mrpi/',
-    'https://kindlemodding.org/jailbreaking/post-jailbreak/',
   ];
 
   let mrpiLinks = [];
@@ -184,12 +181,12 @@ async function installKualAndMrpi(kindleRoot, options) {
     if (mrpiLinks.length > 0 && kualLinks.length > 0) break;
   }
 
-  // Fallback to known Marek / NiLuJe KHF mirror URLs if scraping found nothing
   const mrpiUrl =
+    mrpiLinks.find((u) => (isKhf ? /khf/i.test(u) : !/khf/i.test(u))) ||
     mrpiLinks[0] ||
-    (compareFirmware(firmware, '5.16.3') >= 0
-      ? 'https://fw.notmarek.com/khf/kual-mrinstaller-khf.tar.xz'
-      : 'https://storage.googleapis.com/kual/kual-mrinstaller-1.7.N.tar.xz');
+    (isKhf
+      ? 'https://kindlemodding.org/jailbreaking/Legacy/post-jailbreak/installing-kual-mrpi/kual-mrinstaller-khf.zip'
+      : 'https://kindlemodding.org/jailbreaking/Legacy/post-jailbreak/installing-kual-mrpi/kual-mrinstaller-1.7.N-r19303.zip');
 
   const kualUrl =
     kualLinks.find((u) => (useCoplate ? /coplate|khf/i.test(u) : !/coplate/i.test(u))) ||
@@ -203,8 +200,8 @@ async function installKualAndMrpi(kindleRoot, options) {
   const mrpiStage = path.join(options.workDir, 'staging', 'mrpi');
   await extractArchive(mrpiArchive, mrpiStage);
   const mrpiRoot = unwrapSingleRootFolder(mrpiStage);
-  const mrpiCopy = copyRecursiveSync(mrpiRoot, safeRoot);
-  log(`Copied MRPI (${mrpiCopy.filesCopied} files) to Kindle root.`);
+  await copyPayloadToKindle(resolvedTarget, mrpiRoot, '');
+  log('Copied MRPI (extensions + mrpackages) to Kindle.');
 
   const kualArchive = path.join(options.workDir, 'cache', path.basename(new URL(kualUrl).pathname));
   log(`Downloading KUAL from ${kualUrl}...`);
@@ -214,10 +211,6 @@ async function installKualAndMrpi(kindleRoot, options) {
   await extractArchive(kualArchive, kualStage);
   const kualRoot = unwrapSingleRootFolder(kualStage);
 
-  const mrpackagesDir = path.join(safeRoot, 'mrpackages');
-  fs.mkdirSync(mrpackagesDir, { recursive: true });
-
-  // Locate the matching Update_KUALBooklet_*.bin (preferring coplate for >= 5.9)
   const candidates = [];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -230,46 +223,38 @@ async function installKualAndMrpi(kindleRoot, options) {
   };
   walk(kualRoot);
 
-  let chosenBin =
+  const chosenBin =
     candidates.find((p) => (useCoplate ? /coplate/i.test(p) : !/coplate/i.test(p))) || candidates[0];
 
   if (chosenBin) {
-    const destBin = path.join(mrpackagesDir, path.basename(chosenBin));
-    fs.copyFileSync(chosenBin, destBin);
+    await copyPayloadToKindle(resolvedTarget, chosenBin, 'mrpackages');
     log(`Placed ${path.basename(chosenBin)} into mrpackages/. Eject Kindle and type ";log mrpi" in the search bar!`);
     return { installedType: 'mrpi-booklet', file: path.basename(chosenBin), mrpiUrl, kualUrl };
   }
 
-  // Fallback for PEKI / KUAL.sh + KUAL.jar packaging
-  const docsDir = path.join(safeRoot, 'documents');
-  fs.mkdirSync(docsDir, { recursive: true });
-  const copyRes = copyRecursiveSync(kualRoot, docsDir);
-  log(`Copied KUAL package (${copyRes.filesCopied} files) into documents/.`);
-  return { installedType: 'documents-kual', filesCopied: copyRes.filesCopied, mrpiUrl, kualUrl };
+  await copyPayloadToKindle(resolvedTarget, kualRoot, 'documents');
+  log('Copied KUAL package into documents/.');
+  return { installedType: 'documents-kual', mrpiUrl, kualUrl };
 }
 
 /**
- * Install OTA blocker appropriate for the Kindle's firmware version:
- * - <= 5.10.x: creates update.bin.tmp.partial blocker
- * - >= 5.11.x: downloads renameotabin and installs into extensions/renameotabin/
- * @param {string} kindleRoot
- * @param {object} options { firmware, workDir, onLog }
+ * Install OTA blocker appropriate for the Kindle's firmware version.
  */
-async function installOtaBlocker(kindleRoot, options) {
-  const safeRoot = assertSafeKindleRoot(kindleRoot);
+async function installOtaBlocker(target, options) {
+  const resolvedTarget = resolveTarget(target);
   const log = typeof options.onLog === 'function' ? options.onLog : () => {};
   const firmware = options.firmware || '5.16.0';
 
   if (compareFirmware(firmware, '5.11.0') < 0) {
-    const res = createLegacyOtaBlocker(safeRoot);
+    const res = await createLegacyOtaBlockerAny(resolvedTarget);
     log(res.message);
     return { method: 'legacy-dummy', ...res };
   }
 
-  log('Fetching official renameotabin link from kindlemodding.org...');
+  log('Fetching official renameotabin package from kindlemodding.org...');
   const pages = [
+    'https://kindlemodding.org/jailbreaking/Legacy/post-jailbreak/disable-ota/',
     'https://kindlemodding.org/jailbreaking/post-jailbreak/disable-ota.html',
-    'https://kindlemodding.org/jailbreaking/post-jailbreak/disable-ota/',
   ];
   let links = [];
   for (const page of pages) {
@@ -279,7 +264,7 @@ async function installOtaBlocker(kindleRoot, options) {
 
   const downloadUrl =
     links[0] ||
-    'https://github.com/KindleModding/renameotabin/releases/latest/download/renameotabin.zip';
+    'https://kindlemodding.org/jailbreaking/Legacy/post-jailbreak/renameotabin.zip';
 
   const cachePath = path.join(options.workDir, 'cache', 'renameotabin.zip');
   log(`Downloading renameotabin from ${downloadUrl}...`);
@@ -288,33 +273,27 @@ async function installOtaBlocker(kindleRoot, options) {
   const stageDir = path.join(options.workDir, 'staging', 'renameotabin');
   await extractArchive(cachePath, stageDir);
 
-  const extTarget = path.join(safeRoot, 'extensions');
-  fs.mkdirSync(extTarget, { recursive: true });
-
-  // Ensure the extracted folder ends up at extensions/renameotabin/
   const topEntries = fs.readdirSync(stageDir, { withFileTypes: true });
-  let copied;
-  if (topEntries.length === 1 && topEntries[0].isDirectory() && /renameotabin/i.test(topEntries[0].name)) {
-    copied = copyRecursiveSync(stageDir, extTarget);
+  const hasNamedFolder =
+    topEntries.length === 1 && topEntries[0].isDirectory() && /renameotabin/i.test(topEntries[0].name);
+
+  if (hasNamedFolder) {
+    await copyPayloadToKindle(resolvedTarget, stageDir, 'extensions');
   } else {
-    copied = copyRecursiveSync(stageDir, path.join(extTarget, 'renameotabin'));
+    await copyPayloadToKindle(resolvedTarget, stageDir, 'extensions/renameotabin');
   }
 
-  log(
-    `Installed renameotabin (${copied.filesCopied} files) into extensions/. Next: open KUAL -> Rename OTA Binaries -> Rename.`
-  );
-  return { method: 'renameotabin', ...copied, downloadUrl };
+  log('Installed renameotabin into extensions/. In KUAL: Rename OTA Binaries -> Rename.');
+  return { method: 'renameotabin', downloadUrl };
 }
 
 /**
- * Download and install the appropriate KOReader Kindle build via USB:
+ * Download and install the appropriate KOReader Kindle build via USB/MTP:
  * - firmware >= 5.16.3 -> koreader-kindlehf-*.zip
  * - firmware < 5.16.3  -> koreader-kindlepw2-*.zip
- * @param {string} kindleRoot
- * @param {object} options { firmware, workDir, onLog }
  */
-async function installKoreaderUsb(kindleRoot, options) {
-  const safeRoot = assertSafeKindleRoot(kindleRoot);
+async function installKoreaderUsb(target, options) {
+  const resolvedTarget = resolveTarget(target);
   const log = typeof options.onLog === 'function' ? options.onLog : () => {};
   const firmware = options.firmware || '5.16.3';
   const useHardFloat = compareFirmware(firmware, '5.16.3') >= 0;
@@ -336,9 +315,9 @@ async function installKoreaderUsb(kindleRoot, options) {
   await extractArchive(cachePath, stageDir);
 
   const payloadDir = unwrapSingleRootFolder(stageDir);
-  log('Copying KOReader files to Kindle root...');
-  const stats = copyRecursiveSync(payloadDir, safeRoot);
-  log(`KOReader ${asset.tag} installed (${stats.filesCopied} files). Launch it from KUAL!`);
+  log('Copying KOReader files to Kindle...');
+  const stats = await copyPayloadToKindle(resolvedTarget, payloadDir, '');
+  log(`KOReader ${asset.tag} installed! Launch it from KUAL or your library.`);
 
   return {
     tag: asset.tag,

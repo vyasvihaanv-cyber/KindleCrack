@@ -1,10 +1,14 @@
 const state = {
   detection: null,
   customRootPath: null,
-  catalog: { models: [], methods: [], lastSyncedAt: null },
+  catalog: { models: [], methods: [], lastSyncedAt: null, appVersion: '1.1.0' },
   match: null,
   selectedMethodId: null,
   busy: false,
+  logs: [],
+  autoResumePending: false,
+  autoResumeWasDisconnected: false,
+  latestUpdate: null,
 };
 
 const els = {
@@ -14,12 +18,35 @@ const els = {
   storageWrap: document.getElementById('storageWrap'),
   storageFillBar: document.getElementById('storageFillBar'),
   storageLabel: document.getElementById('storageLabel'),
+  updateBannerBtn: document.getElementById('updateBannerBtn'),
   btnSyncOfficial: document.getElementById('btnSyncOfficial'),
   syncStatusBadge: document.getElementById('syncStatusBadge'),
+  expressSyncBadge: document.getElementById('expressSyncBadge'),
   btnRefreshUsb: document.getElementById('btnRefreshUsb'),
   btnPickFolder: document.getElementById('btnPickFolder'),
   btnEject: document.getElementById('btnEject'),
   btnEjectStep3: document.getElementById('btnEjectStep3'),
+
+  // Express 1-Click
+  expressFirmware: document.getElementById('expressFirmware'),
+  expressSerial: document.getElementById('expressSerial'),
+  expressMethodSelect: document.getElementById('expressMethodSelect'),
+  expressRegistered: document.getElementById('expressRegistered'),
+  expressAds: document.getElementById('expressAds'),
+  expressIncludeKoreader: document.getElementById('expressIncludeKoreader'),
+  expressAutoResume: document.getElementById('expressAutoResume'),
+  expressProgressWrap: document.getElementById('expressProgressWrap'),
+  expressProgressBar: document.getElementById('expressProgressBar'),
+  expressProgressText: document.getElementById('expressProgressText'),
+  btnExpressPre: document.getElementById('btnExpressPre'),
+  btnExpressPost: document.getElementById('btnExpressPost'),
+  expressMatchedSummary: document.getElementById('expressMatchedSummary'),
+  expressUrlBanner: document.getElementById('expressUrlBanner'),
+  expressBrowserUrl: document.getElementById('expressBrowserUrl'),
+  btnCopyExpressUrl: document.getElementById('btnCopyExpressUrl'),
+  expressMinimalList: document.getElementById('expressMinimalList'),
+
+  // Step 1-4
   inputSerial: document.getElementById('inputSerial'),
   serialModelHint: document.getElementById('serialModelHint'),
   selectModel: document.getElementById('selectModel'),
@@ -30,6 +57,7 @@ const els = {
   matchResultBody: document.getElementById('matchResultBody'),
   strayFilesStatus: document.getElementById('strayFilesStatus'),
   btnCleanStray: document.getElementById('btnCleanStray'),
+  btnInspectMtp: document.getElementById('btnInspectMtp'),
   inputReserveMb: document.getElementById('inputReserveMb'),
   fillProgressWrap: document.getElementById('fillProgressWrap'),
   fillProgressBar: document.getElementById('fillProgressBar'),
@@ -49,14 +77,36 @@ const els = {
   btnInstallKualMrpi: document.getElementById('btnInstallKualMrpi'),
   btnInstallOtaBlocker: document.getElementById('btnInstallOtaBlocker'),
   btnInstallKoreader: document.getElementById('btnInstallKoreader'),
+
+  // Step 5 Extras & Vault
+  btnCreateBackup: document.getElementById('btnCreateBackup'),
+  selectBackupToRestore: document.getElementById('selectBackupToRestore'),
+  btnRestoreBackup: document.getElementById('btnRestoreBackup'),
+  chkOtaRenamed: document.getElementById('chkOtaRenamed'),
+  btnVerifyBin: document.getElementById('btnVerifyBin'),
+  binVerifyResult: document.getElementById('binVerifyResult'),
+  btnShadowCleanup: document.getElementById('btnShadowCleanup'),
+  selectKoPlugin: document.getElementById('selectKoPlugin'),
+  btnInstallKoPlugin: document.getElementById('btnInstallKoPlugin'),
+  scriptletName: document.getElementById('scriptletName'),
+  scriptletBody: document.getElementById('scriptletBody'),
+  scriptletFbink: document.getElementById('scriptletFbink'),
+  btnCreateScriptlet: document.getElementById('btnCreateScriptlet'),
+  btnExportDiagnostics: document.getElementById('btnExportDiagnostics'),
+  btnCheckAppUpdate: document.getElementById('btnCheckAppUpdate'),
+  appUpdateStatus: document.getElementById('appUpdateStatus'),
+
   logStream: document.getElementById('logStream'),
   btnClearLog: document.getElementById('btnClearLog'),
 };
 
 function appendLog(level, message) {
+  const ts = new Date().toLocaleTimeString();
+  state.logs.push({ ts, level, message: String(message) });
+  if (state.logs.length > 500) state.logs.shift();
+
   const line = document.createElement('div');
   line.className = `log-line ${level}`;
-  const ts = new Date().toLocaleTimeString();
   line.textContent = `[${ts}] ${message}`;
   els.logStream.appendChild(line);
   els.logStream.scrollTop = els.logStream.scrollHeight;
@@ -69,6 +119,13 @@ function getActiveRootPath() {
 
 function getActiveDriveLetter() {
   return state.detection?.primary?.driveLetter || null;
+}
+
+function getActiveTarget() {
+  const rootPath = getActiveRootPath();
+  if (rootPath) return { mode: 'mass-storage', rootPath, driveLetter: getActiveDriveLetter() };
+  if (state.detection?.mode === 'mtp') return { mode: 'mtp', rootPath: null, driveLetter: null };
+  return null;
 }
 
 function switchStep(stepNum) {
@@ -88,6 +145,20 @@ function formatMb(bytes) {
   return Math.round(bytes / (1024 * 1024));
 }
 
+function syncProfileInputs(source) {
+  if (source === 'express') {
+    els.inputSerial.value = els.expressSerial.value;
+    els.inputFirmware.value = els.expressFirmware.value;
+    els.chkRegistered.checked = els.expressRegistered.checked;
+    els.chkAds.checked = els.expressAds.checked;
+  } else {
+    els.expressSerial.value = els.inputSerial.value;
+    els.expressFirmware.value = els.inputFirmware.value;
+    els.expressRegistered.checked = els.chkRegistered.checked;
+    els.expressAds.checked = els.chkAds.checked;
+  }
+}
+
 function populateCatalogDropdowns() {
   const prevModel = els.selectModel.value;
   els.selectModel.innerHTML = '<option value="">Auto-detect from Serial</option>';
@@ -100,14 +171,21 @@ function populateCatalogDropdowns() {
   if (prevModel) els.selectModel.value = prevModel;
 
   const prevMethod = state.selectedMethodId || els.selectMethodOverride.value;
+  const prevExpress = els.expressMethodSelect.value;
   els.selectMethodOverride.innerHTML = '';
+  els.expressMethodSelect.innerHTML = '<option value="">Auto-Match Best Break</option>';
+
   for (const method of state.catalog.methods) {
     const opt = document.createElement('option');
     opt.value = method.id;
     opt.textContent = method.name;
     els.selectMethodOverride.appendChild(opt);
+
+    const opt2 = opt.cloneNode(true);
+    els.expressMethodSelect.appendChild(opt2);
   }
 
+  if (prevExpress) els.expressMethodSelect.value = prevExpress;
   if (prevMethod && state.catalog.methods.some((m) => m.id === prevMethod)) {
     state.selectedMethodId = prevMethod;
     els.selectMethodOverride.value = prevMethod;
@@ -117,14 +195,14 @@ function populateCatalogDropdowns() {
   }
 
   const count = state.catalog.methods.length;
-  if (state.catalog.lastSyncedAt) {
-    const when = new Date(state.catalog.lastSyncedAt).toLocaleTimeString();
-    els.syncStatusBadge.textContent = `Synced (${count} breaks • ${when})`;
-    els.syncStatusBadge.className = 'badge good';
-  } else {
-    els.syncStatusBadge.textContent = `Bundled (${count} breaks)`;
-    els.syncStatusBadge.className = 'badge';
-  }
+  const text = state.catalog.lastSyncedAt
+    ? `Synced (${count} breaks • ${new Date(state.catalog.lastSyncedAt).toLocaleTimeString()})`
+    : `Bundled (${count} breaks)`;
+  const cls = state.catalog.lastSyncedAt ? 'badge good' : 'badge';
+  els.syncStatusBadge.textContent = text;
+  els.syncStatusBadge.className = cls;
+  els.expressSyncBadge.textContent = text;
+  els.expressSyncBadge.className = cls;
 }
 
 async function syncOfficialCatalogFromRepo(quiet = false) {
@@ -163,22 +241,59 @@ async function refreshSelectedMethodGuide(methodId) {
   }
 }
 
-function updateUsbButtons() {
-  const rootPath = getActiveRootPath();
-  const hasRoot = Boolean(rootPath) && !state.busy;
+async function refreshBackupsList() {
+  const backups = await window.kindleApi.listBackups();
+  els.selectBackupToRestore.innerHTML = '';
+  if (backups.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = 'No backups saved yet';
+    els.selectBackupToRestore.appendChild(opt);
+  } else {
+    for (const b of backups) {
+      const opt = document.createElement('option');
+      opt.value = b.path;
+      opt.textContent = b.name;
+      els.selectBackupToRestore.appendChild(opt);
+    }
+  }
+  updateActionButtons();
+}
+
+async function loadDeviceVaultState(serial) {
+  if (!serial) return;
+  const res = await window.kindleApi.getDeviceState(serial);
+  els.chkOtaRenamed.checked = Boolean(res?.state?.renameOtaRenamed);
+}
+
+function updateActionButtons() {
+  const target = getActiveTarget();
+  const hasAnyDevice = Boolean(target) && !state.busy;
+  const hasRoot = Boolean(getActiveRootPath()) && !state.busy;
   const hasDrive = Boolean(getActiveDriveLetter()) && !state.busy;
+  const isMtp = state.detection?.mode === 'mtp' && !state.customRootPath;
 
   els.btnEject.disabled = !hasDrive;
   els.btnEjectStep3.disabled = !hasDrive;
-  els.btnCleanStray.disabled = !hasRoot;
-  els.btnFillStorage.disabled = !hasRoot;
-  els.btnCleanFillers2.disabled = !hasRoot;
-  els.btnCleanFillers4.disabled = !hasRoot;
-  els.btnInstallHotfix.disabled = !hasRoot;
-  els.btnInstallKualMrpi.disabled = !hasRoot;
-  els.btnInstallOtaBlocker.disabled = !hasRoot;
-  els.btnInstallKoreader.disabled = !hasRoot;
+  els.btnCleanStray.disabled = !hasAnyDevice;
+  els.btnFillStorage.disabled = !hasAnyDevice;
+  els.btnCleanFillers2.disabled = !hasAnyDevice;
+  els.btnCleanFillers4.disabled = !hasAnyDevice;
+  els.btnInstallHotfix.disabled = !hasAnyDevice;
+  els.btnInstallKualMrpi.disabled = !hasAnyDevice;
+  els.btnInstallOtaBlocker.disabled = !hasAnyDevice;
+  els.btnInstallKoreader.disabled = !hasAnyDevice;
 
+  els.btnExpressPre.disabled = state.busy;
+  els.btnExpressPost.disabled = !hasAnyDevice;
+
+  els.btnCreateBackup.disabled = !hasRoot;
+  els.btnRestoreBackup.disabled = !hasRoot || !els.selectBackupToRestore.value;
+  els.btnShadowCleanup.disabled = !hasAnyDevice;
+  els.btnInstallKoPlugin.disabled = !hasAnyDevice;
+  els.btnCreateScriptlet.disabled = !hasAnyDevice;
+
+  els.btnInspectMtp.classList.toggle('hidden', !isMtp);
   renderSelectedMethod();
 }
 
@@ -212,10 +327,13 @@ async function refreshDevice() {
 
       if (p.serial && !els.inputSerial.value.trim()) {
         els.inputSerial.value = p.serial;
+        syncProfileInputs('step1');
         await handleSerialChanged();
+        await loadDeviceVaultState(p.serial);
       }
       if (p.firmware && !els.inputFirmware.value.trim()) {
         els.inputFirmware.value = p.firmware;
+        syncProfileInputs('step1');
       }
 
       const stray = p.fsInfo?.strayUpdateFiles || [];
@@ -229,23 +347,42 @@ async function refreshDevice() {
       els.connectionText.textContent = 'Connected (MTP Mode)';
       els.deviceMeta.textContent = `${p.model ? `${p.model.id} — ${p.model.name}` : p.volumeName}${
         p.serial ? ` • S/N: ${p.serial}` : ''
-      } (MTP has no drive letter — browser or Shadow MTP exploits work directly)`;
+      } (MTP automation enabled)`;
       els.storageWrap.classList.add('hidden');
+      els.strayFilesStatus.textContent = 'MTP Kindle connected — click Inspect MTP Storage or Clean Stray Update Files.';
       if (p.serial && !els.inputSerial.value.trim()) {
         els.inputSerial.value = p.serial;
+        syncProfileInputs('step1');
         await handleSerialChanged();
+        await loadDeviceVaultState(p.serial);
       }
     } else {
       els.connectionPill.className = 'status-pill disconnected';
       els.connectionText.textContent = 'No Kindle Detected';
-      els.deviceMeta.textContent = 'Connect your Kindle over USB (or click Pick Folder to test/stage).';
+      els.deviceMeta.textContent = 'Connect your Kindle over USB (or click Pick Folder).';
       els.storageWrap.classList.add('hidden');
-      els.strayFilesStatus.textContent = 'Connect a Mass Storage Kindle to scan.';
+      els.strayFilesStatus.textContent = 'Connect a Kindle to scan.';
+      if (state.autoResumePending) {
+        state.autoResumeWasDisconnected = true;
+      }
+    }
+
+    // Auto-resume Post-Jailbreak bundle once Kindle disconnects & reconnects!
+    if (
+      state.autoResumePending &&
+      state.autoResumeWasDisconnected &&
+      detection.connected &&
+      !state.busy
+    ) {
+      state.autoResumePending = false;
+      state.autoResumeWasDisconnected = false;
+      appendLog('info', '[Auto-Pilot] Kindle reconnected! Auto-running Post-Jailbreak bundle...');
+      await handleExpressPost();
     }
   } catch (err) {
     appendLog('error', `USB detection failed: ${err.message}`);
   }
-  updateUsbButtons();
+  updateActionButtons();
 }
 
 async function handleSerialChanged() {
@@ -310,7 +447,7 @@ function renderMatchResult() {
     m.automationType === 'on-device-browser'
       ? 'On-Device Browser'
       : m.automationType === 'external-helper'
-      ? 'PC Helper + Automated Download'
+      ? 'PC Helper + Auto Download'
       : 'USB Automated';
 
   els.matchResultBody.innerHTML = `
@@ -343,9 +480,8 @@ function renderSelectedMethod() {
   const isExternalHelper = method.automationType === 'external-helper';
   const isUsbCopy =
     method.automationType === 'usb-payload' || method.automationType === 'usb-adbreak';
-  const canRun =
-    !state.busy &&
-    (isExternalHelper || (isUsbCopy && Boolean(getActiveRootPath())));
+  const hasDevice = Boolean(getActiveTarget());
+  const canRun = !state.busy && (isExternalHelper || (isUsbCopy && hasDevice));
 
   els.btnRunJailbreak.disabled = !canRun;
 
@@ -356,7 +492,7 @@ function renderSelectedMethod() {
   } else if (method.automationType === 'usb-payload') {
     els.btnRunJailbreak.textContent = `Download & Copy ${method.name} to Kindle`;
     els.jbAutomationBox.innerHTML =
-      `<strong>Automated USB Flow:</strong> Downloads the latest official <code>${method.name}</code> archive, extracts safely on PC, and copies all files (including hidden dotfiles) to your Kindle root.`;
+      `<strong>Automated USB Flow:</strong> Downloads the latest official <code>${method.name}</code> archive, extracts safely on PC, and copies all files (including hidden dotfiles) to your Kindle.`;
   } else if (isExternalHelper) {
     els.btnRunJailbreak.textContent = `Download & Open ${method.name} Helper`;
     els.jbAutomationBox.innerHTML =
@@ -364,7 +500,7 @@ function renderSelectedMethod() {
   } else {
     els.btnRunJailbreak.textContent = 'On-Device Method (No USB Copy Needed)';
     els.jbAutomationBox.innerHTML =
-      '<strong>On-Device Exploit:</strong> This method runs directly in the Kindle browser/library. Use Step 2 to clean/block OTAs if needed, then follow the checklist on the right.';
+      '<strong>On-Device Exploit:</strong> This method runs directly in the Kindle browser/library. Use Step 2 or Express Mode to clean/block OTAs if needed, then follow the checklist on the right.';
   }
 
   els.jbChecklist.innerHTML = '';
@@ -375,17 +511,115 @@ function renderSelectedMethod() {
   }
 }
 
+function renderExpressResult(summaryText, stepsList, browserUrl = null) {
+  els.expressMatchedSummary.textContent = summaryText;
+  els.expressMinimalList.innerHTML = '';
+  for (const s of stepsList) {
+    const li = document.createElement('li');
+    li.textContent = s;
+    els.expressMinimalList.appendChild(li);
+  }
+  if (browserUrl) {
+    els.expressUrlBanner.classList.remove('hidden');
+    els.expressBrowserUrl.textContent = browserUrl;
+  } else {
+    els.expressUrlBanner.classList.add('hidden');
+  }
+}
+
+async function handleExpressPre() {
+  await withBusy(async () => {
+    syncProfileInputs('express');
+    const serial = els.expressSerial.value.trim();
+    const modelId =
+      els.selectModel.value || (serial ? (await window.kindleApi.identifySerial(serial))?.id : null);
+    const firmware = els.expressFirmware.value.trim();
+    const target = getActiveTarget();
+
+    const res = await window.kindleApi.runExpressPre({
+      target,
+      profile: {
+        serial,
+        modelId,
+        firmware,
+        isRegistered: els.expressRegistered.checked,
+        hasAds: els.expressAds.checked,
+        overrideMethodId: els.expressMethodSelect.value || null,
+      },
+    });
+
+    state.selectedMethodId = res.method.id;
+    els.selectMethodOverride.value = res.method.id;
+
+    if (els.expressAutoResume.checked) {
+      state.autoResumePending = true;
+      state.autoResumeWasDisconnected = res.ejected;
+      appendLog('info', '[Auto-Pilot] Waiting for Kindle reconnect to auto-run Post-Jailbreak bundle...');
+    }
+
+    const urlMatch = res.minimalSteps.join(' ').match(/https?:\/\/[^\s)]+/i);
+    const browserUrl = urlMatch ? urlMatch[0] : null;
+    renderExpressResult(
+      `Ready with ${res.method.name}${res.ejected ? ' (Kindle safely ejected!)' : ''}. Follow these minimal steps on your Kindle:`,
+      res.minimalSteps,
+      browserUrl
+    );
+  });
+}
+
+async function handleExpressPost() {
+  await withBusy(async () => {
+    syncProfileInputs('express');
+    const target = getActiveTarget();
+    if (!target) throw new Error('Connect your Kindle over USB first.');
+
+    const res = await window.kindleApi.runExpressPost({
+      target,
+      options: {
+        serial: els.expressSerial.value.trim(),
+        firmware: els.expressFirmware.value.trim(),
+        methodId: els.expressMethodSelect.value || state.selectedMethodId,
+        installKoreader: els.expressIncludeKoreader.checked,
+      },
+    });
+
+    const summary = res.isModernStack
+      ? 'Post-Jailbreak cleanup & setup finished!'
+      : 'Hotfix, KUAL/MRPI, OTA Blocker, and selected packages copied!';
+    const steps = res.nextManualSteps.length
+      ? res.nextManualSteps
+      : ['All automated steps complete — enjoy your modded Kindle!'];
+    renderExpressResult(summary, steps, null);
+  });
+}
+
 async function withBusy(fn) {
   state.busy = true;
-  updateUsbButtons();
+  updateActionButtons();
   try {
     await fn();
   } catch (err) {
     appendLog('error', err.message || String(err));
   } finally {
     state.busy = false;
-    updateUsbButtons();
+    updateActionButtons();
     await refreshDevice();
+  }
+}
+
+async function checkUpdatesSilently() {
+  try {
+    const info = await window.kindleApi.checkAppUpdate();
+    state.latestUpdate = info;
+    if (info.updateAvailable) {
+      els.updateBannerBtn.classList.remove('hidden');
+      els.updateBannerBtn.textContent = `Update v${info.latestVersion} Available`;
+      els.appUpdateStatus.textContent = `New version v${info.latestVersion} available (current v${info.currentVersion}).`;
+    } else {
+      els.appUpdateStatus.textContent = `Up to date (v${info.currentVersion}).`;
+    }
+  } catch {
+    // Offline or rate-limited; ignore quietly on startup
   }
 }
 
@@ -393,12 +627,24 @@ async function init() {
   state.catalog = await window.kindleApi.getCatalog();
   populateCatalogDropdowns();
 
+  const extras = await window.kindleApi.getExtrasCatalog();
+  for (const p of extras.koplugins) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = p.name;
+    els.selectKoPlugin.appendChild(opt);
+  }
+  await refreshBackupsList();
+
   window.kindleApi.onLog((entry) => appendLog(entry.level, entry.message));
   window.kindleApi.onProgress((p) => {
     if (p.kind === 'fill') {
       els.fillProgressWrap.classList.remove('hidden');
       els.fillProgressBar.style.width = `${p.percent}%`;
       els.fillProgressText.textContent = p.done ? '100% Complete' : `${p.percent}% (${p.currentFile || ''})`;
+      els.expressProgressWrap.classList.remove('hidden');
+      els.expressProgressBar.style.width = `${p.percent}%`;
+      els.expressProgressText.textContent = p.done ? '100% Complete' : `${p.percent}% (${p.currentFile || ''})`;
     }
   });
 
@@ -410,7 +656,6 @@ async function init() {
   document.getElementById('btnNextToPost').addEventListener('click', () => switchStep(4));
 
   els.btnSyncOfficial.addEventListener('click', () => syncOfficialCatalogFromRepo(false));
-
   els.btnRefreshUsb.addEventListener('click', () => {
     state.customRootPath = null;
     refreshDevice();
@@ -425,14 +670,36 @@ async function init() {
     }
   });
 
-  const ejectHandler = () => withBusy(async () => {
-    const drive = getActiveDriveLetter();
-    if (drive) await window.kindleApi.ejectDrive(drive);
-  });
+  const ejectHandler = () =>
+    withBusy(async () => {
+      const drive = getActiveDriveLetter();
+      if (drive) await window.kindleApi.ejectDrive(drive);
+    });
   els.btnEject.addEventListener('click', ejectHandler);
   els.btnEjectStep3.addEventListener('click', ejectHandler);
 
-  els.inputSerial.addEventListener('input', handleSerialChanged);
+  // Express 1-Click handlers
+  els.expressSerial.addEventListener('input', () => {
+    syncProfileInputs('express');
+    handleSerialChanged();
+  });
+  els.expressFirmware.addEventListener('input', () => syncProfileInputs('express'));
+  els.btnExpressPre.addEventListener('click', handleExpressPre);
+  els.btnExpressPost.addEventListener('click', handleExpressPost);
+  els.btnCopyExpressUrl.addEventListener('click', async () => {
+    const url = els.expressBrowserUrl.textContent;
+    if (url) {
+      await navigator.clipboard.writeText(url);
+      appendLog('info', `Copied URL to clipboard: ${url}`);
+    }
+  });
+
+  // Step 1-4 handlers
+  els.inputSerial.addEventListener('input', () => {
+    syncProfileInputs('step1');
+    handleSerialChanged();
+  });
+  els.inputFirmware.addEventListener('input', () => syncProfileInputs('step1'));
   els.btnMatch.addEventListener('click', runMatchWizard);
   els.selectMethodOverride.addEventListener('change', async (e) => {
     state.selectedMethodId = e.target.value;
@@ -445,15 +712,19 @@ async function init() {
     window.kindleApi.openExternal(method?.guideUrl || 'https://kindlemodding.org');
   });
 
+  els.btnInspectMtp.addEventListener('click', () =>
+    withBusy(() => window.kindleApi.inspectMtp())
+  );
+
   els.btnCleanStray.addEventListener('click', () =>
-    withBusy(() => window.kindleApi.cleanStrayUpdates(getActiveRootPath()))
+    withBusy(() => window.kindleApi.cleanStrayUpdates(getActiveTarget()))
   );
 
   els.btnFillStorage.addEventListener('click', () =>
     withBusy(async () => {
       els.btnCancelFill.classList.remove('hidden');
       try {
-        await window.kindleApi.fillStorage(getActiveRootPath(), Number(els.inputReserveMb.value) || 60);
+        await window.kindleApi.fillStorage(getActiveTarget(), Number(els.inputReserveMb.value) || 60);
       } finally {
         els.btnCancelFill.classList.add('hidden');
       }
@@ -463,26 +734,119 @@ async function init() {
   els.btnCancelFill.addEventListener('click', () => window.kindleApi.cancelFillStorage());
 
   const cleanFillersHandler = () =>
-    withBusy(() => window.kindleApi.cleanFillers(getActiveRootPath()));
+    withBusy(() => window.kindleApi.cleanFillers(getActiveTarget()));
   els.btnCleanFillers2.addEventListener('click', cleanFillersHandler);
   els.btnCleanFillers4.addEventListener('click', cleanFillersHandler);
 
   els.btnRunJailbreak.addEventListener('click', () =>
-    withBusy(() => window.kindleApi.runJailbreakUsb(state.selectedMethodId, getActiveRootPath()))
+    withBusy(() => window.kindleApi.runJailbreakUsb(state.selectedMethodId, getActiveTarget()))
   );
 
   els.btnInstallHotfix.addEventListener('click', () =>
-    withBusy(() => window.kindleApi.installHotfix(getActiveRootPath()))
+    withBusy(async () => {
+      if (els.chkOtaRenamed.checked) {
+        appendLog('warn', 'Reminder: renameotabin is marked active. Run KUAL -> Rename OTA Binaries -> Restore before installing Hotfix!');
+      }
+      await window.kindleApi.installHotfix(getActiveTarget());
+    })
   );
   els.btnInstallKualMrpi.addEventListener('click', () =>
-    withBusy(() => window.kindleApi.installKualMrpi(getActiveRootPath(), els.inputFirmware.value.trim()))
+    withBusy(() => window.kindleApi.installKualMrpi(getActiveTarget(), els.inputFirmware.value.trim()))
   );
   els.btnInstallOtaBlocker.addEventListener('click', () =>
-    withBusy(() => window.kindleApi.installOtaBlocker(getActiveRootPath(), els.inputFirmware.value.trim()))
+    withBusy(async () => {
+      const res = await window.kindleApi.installOtaBlocker(getActiveTarget(), els.inputFirmware.value.trim());
+      if (res.method === 'renameotabin') {
+        await window.kindleApi.updateDeviceState(els.inputSerial.value.trim(), { renameOtaInstalled: true });
+      }
+    })
   );
   els.btnInstallKoreader.addEventListener('click', () =>
-    withBusy(() => window.kindleApi.installKoreader(getActiveRootPath(), els.inputFirmware.value.trim()))
+    withBusy(() => window.kindleApi.installKoreader(getActiveTarget(), els.inputFirmware.value.trim()))
   );
+
+  // Step 5 Extras & Vault handlers
+  els.btnCreateBackup.addEventListener('click', () =>
+    withBusy(async () => {
+      await window.kindleApi.createBackup(getActiveRootPath(), els.inputSerial.value.trim());
+      await refreshBackupsList();
+    })
+  );
+
+  els.btnRestoreBackup.addEventListener('click', () =>
+    withBusy(() => window.kindleApi.restoreBackup(els.selectBackupToRestore.value, getActiveRootPath()))
+  );
+
+  els.chkOtaRenamed.addEventListener('change', async () => {
+    await window.kindleApi.updateDeviceState(els.inputSerial.value.trim(), {
+      renameOtaRenamed: els.chkOtaRenamed.checked,
+    });
+  });
+
+  els.btnVerifyBin.addEventListener('click', async () => {
+    const file = await window.kindleApi.pickBinFile();
+    if (!file) return;
+    const model = state.detection?.primary?.model || null;
+    try {
+      const res = await window.kindleApi.verifyBinFile(file, model);
+      els.binVerifyResult.textContent = res.warnings.length
+        ? `${res.fileName}: WARNING — ${res.warnings.join(' ')}`
+        : `${res.fileName}: Valid (${res.magic} — ${res.magicDescription})`;
+    } catch (err) {
+      els.binVerifyResult.textContent = err.message;
+    }
+  });
+
+  els.btnShadowCleanup.addEventListener('click', () =>
+    withBusy(() => window.kindleApi.installShadowCleanup(getActiveTarget()))
+  );
+
+  els.btnInstallKoPlugin.addEventListener('click', () =>
+    withBusy(() => window.kindleApi.installKoPlugin(getActiveTarget(), els.selectKoPlugin.value))
+  );
+
+  els.btnCreateScriptlet.addEventListener('click', () =>
+    withBusy(() =>
+      window.kindleApi.createScriptlet(getActiveTarget(), {
+        name: els.scriptletName.value,
+        scriptBody: els.scriptletBody.value,
+        useFbink: els.scriptletFbink.checked,
+      })
+    )
+  );
+
+  els.btnExportDiagnostics.addEventListener('click', async () => {
+    const serial = els.inputSerial.value.trim();
+    const devState = serial ? await window.kindleApi.getDeviceState(serial) : {};
+    await window.kindleApi.exportDiagnostics({
+      detection: state.detection,
+      deviceState: devState,
+      lastSyncedAt: state.catalog.lastSyncedAt,
+      logs: state.logs,
+    });
+  });
+
+  const runUpdateCheck = async () => {
+    els.appUpdateStatus.textContent = 'Checking GitHub releases...';
+    try {
+      const info = await window.kindleApi.checkAppUpdate();
+      state.latestUpdate = info;
+      if (info.updateAvailable) {
+        els.appUpdateStatus.textContent = `Update v${info.latestVersion} available! Opening release...`;
+        window.kindleApi.openExternal(info.portableDownloadUrl || info.releaseUrl);
+      } else {
+        els.appUpdateStatus.textContent = `You are on the latest version (v${info.currentVersion}).`;
+      }
+    } catch (err) {
+      els.appUpdateStatus.textContent = `Update check failed: ${err.message}`;
+    }
+  };
+  els.btnCheckAppUpdate.addEventListener('click', runUpdateCheck);
+  els.updateBannerBtn.addEventListener('click', () => {
+    if (state.latestUpdate?.releaseUrl) {
+      window.kindleApi.openExternal(state.latestUpdate.portableDownloadUrl || state.latestUpdate.releaseUrl);
+    }
+  });
 
   document.querySelectorAll('.chip[data-copy]').forEach((chip) => {
     chip.addEventListener('click', async () => {
@@ -493,10 +857,12 @@ async function init() {
 
   els.btnClearLog.addEventListener('click', () => {
     els.logStream.innerHTML = '';
+    state.logs = [];
   });
 
   await refreshDevice();
   syncOfficialCatalogFromRepo(true);
+  checkUpdatesSilently();
   setInterval(() => {
     if (!state.busy && !state.customRootPath) refreshDevice();
   }, 5000);

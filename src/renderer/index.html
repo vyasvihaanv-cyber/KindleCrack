@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self';" />
-  <title>KindleCrack — kindlemodding.org Automation</title>
+  <title>KindleCrack — Automated kindlemodding.org Assistant</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -20,12 +20,15 @@
       </div>
 
       <div class="device-status-card" id="deviceStatusCard">
-        <div class="status-pill disconnected" id="connectionPill">
-          <span class="dot"></span>
-          <span id="connectionText">Scanning USB...</span>
+        <div class="row-between">
+          <div class="status-pill disconnected" id="connectionPill">
+            <span class="dot"></span>
+            <span id="connectionText">Scanning USB...</span>
+          </div>
+          <span class="badge hidden" id="updateBannerBtn">Update Available</span>
         </div>
         <div class="device-meta" id="deviceMeta">
-          Plug in your Kindle via USB (or enter details manually below).
+          Plug in your Kindle via USB (or enter details below).
         </div>
         <div class="storage-bar-wrap hidden" id="storageWrap">
           <div class="storage-bar">
@@ -45,28 +48,119 @@
 
     <!-- Stepper Navigation -->
     <nav class="stepper" role="tablist">
-      <button class="step-tab active" data-step="1">
+      <button class="step-tab active" data-step="0">
+        <span class="step-num">&#9889;</span>
+        <span>Express 1-Click</span>
+      </button>
+      <button class="step-tab" data-step="1">
         <span class="step-num">1</span>
-        <span>Identify &amp; Match</span>
+        <span>Identify</span>
       </button>
       <button class="step-tab" data-step="2">
         <span class="step-num">2</span>
-        <span>Prep &amp; Block OTA</span>
+        <span>Prep &amp; OTA</span>
       </button>
       <button class="step-tab" data-step="3">
         <span class="step-num">3</span>
-        <span>Run Jailbreak</span>
+        <span>Jailbreak</span>
       </button>
       <button class="step-tab" data-step="4">
         <span class="step-num">4</span>
-        <span>Post-Jailbreak</span>
+        <span>Post-JB</span>
+      </button>
+      <button class="step-tab" data-step="5">
+        <span class="step-num">5</span>
+        <span>Extras &amp; Vault</span>
       </button>
     </nav>
 
     <!-- Main Workspace -->
     <main class="content">
+      <!-- STEP 0: EXPRESS 1-CLICK MINIMAL SETUP -->
+      <section class="step-panel active" id="step-0">
+        <div class="grid-two">
+          <div class="card">
+            <div class="row-between">
+              <h2>&#9889; One-Click Minimal Setup</h2>
+              <span class="badge" id="expressSyncBadge">Official Catalog</span>
+            </div>
+            <p class="muted">
+              Automates every USB/PC step in one click (supports Mass Storage &amp; MTP) and leaves only the physically unavoidable Kindle taps.
+            </p>
+
+            <div class="form-grid">
+              <label class="field">
+                <span>Kindle Firmware Version (Settings &rarr; Device Info)</span>
+                <input type="text" id="expressFirmware" placeholder="e.g. 5.18.1 or 5.19.6 (auto-filled if readable)" autocomplete="off" />
+              </label>
+
+              <div class="row-two">
+                <label class="field">
+                  <span>Serial (auto-detected over USB)</span>
+                  <input type="text" id="expressSerial" placeholder="G001PX..." autocomplete="off" />
+                </label>
+                <label class="field">
+                  <span>Break Override (optional)</span>
+                  <select id="expressMethodSelect">
+                    <option value="">Auto-Match Best Break</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="toggles">
+                <label class="checkbox">
+                  <input type="checkbox" id="expressRegistered" checked />
+                  <span>Kindle is registered to Amazon</span>
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="expressAds" />
+                  <span>Lockscreen ads (Special Offers) visible</span>
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="expressIncludeKoreader" checked />
+                  <span>Include KOReader in Post-Jailbreak bundle</span>
+                </label>
+                <label class="checkbox">
+                  <input type="checkbox" id="expressAutoResume" />
+                  <span>Auto-run Post-Jailbreak bundle when Kindle reconnects over USB</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="progress-wrap hidden" id="expressProgressWrap">
+              <div class="progress-bar"><div class="progress-fill" id="expressProgressBar"></div></div>
+              <span id="expressProgressText">0%</span>
+            </div>
+
+            <div class="row-actions">
+              <button class="btn primary" id="btnExpressPre">&#9889; 1-Click Pre-Jailbreak &amp; Prep</button>
+              <button class="btn secondary" id="btnExpressPost">&#9889; 1-Click Post-Jailbreak Bundle</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Your Minimal On-Kindle Actions</h2>
+            <p class="muted" id="expressMatchedSummary">
+              Plug in your Kindle and enter your firmware, then click <strong>1-Click Pre-Jailbreak &amp; Prep</strong>.
+            </p>
+            <div id="expressUrlBanner" class="url-banner hidden">
+              <span class="muted">Open this URL in your Kindle Browser:</span>
+              <div class="row-between">
+                <code id="expressBrowserUrl" class="big-url"></code>
+                <button class="btn secondary" id="btnCopyExpressUrl">Copy URL</button>
+              </div>
+            </div>
+            <ol class="checklist" id="expressMinimalList">
+              <li>Connect your Kindle over USB and confirm your firmware version.</li>
+              <li>Click <strong>&#9889; 1-Click Pre-Jailbreak &amp; Prep</strong> — KindleCrack handles stray OTAs, storage filler, payload download, injection, and safe eject.</li>
+              <li>Perform the 1–2 displayed Kindle taps, then reconnect USB for <strong>&#9889; 1-Click Post-Jailbreak Bundle</strong>.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
       <!-- STEP 1: Identify & Match -->
-      <section class="step-panel active" id="step-1">
+      <section class="step-panel" id="step-1">
         <div class="grid-two">
           <div class="card">
             <h2>Device Details (Find My Jailbreak)</h2>
@@ -114,9 +208,9 @@
 
           <div class="card" id="matchResultCard">
             <div class="row-between">
-          <h2>Recommended Jailbreak</h2>
-          <span class="badge" id="syncStatusBadge">Official Catalog</span>
-        </div>
+              <h2>Recommended Jailbreak</h2>
+              <span class="badge" id="syncStatusBadge">Official Catalog</span>
+            </div>
             <div id="matchResultBody" class="empty-state">
               Enter your firmware version (and serial) to match the official <code>kindlemodding.org</code> exploit.
             </div>
@@ -130,11 +224,12 @@
           <div class="card">
             <h2>1. Clean Stray Amazon Update Files</h2>
             <p class="muted">
-              Removes leftover <code>update.bin.tmp.partial</code>, <code>update.partial.bin</code>, or unapplied OTA <code>.bin</code> files from the Kindle root (preserving hotfix files).
+              Removes leftover <code>update.bin.tmp.partial</code>, <code>update.partial.bin</code>, or unapplied OTA <code>.bin</code> files from the Kindle root (works on Mass Storage &amp; MTP).
             </p>
-            <div id="strayFilesStatus" class="status-box">Connect a Mass Storage Kindle to scan.</div>
+            <div id="strayFilesStatus" class="status-box">Connect a Kindle to scan.</div>
             <div class="row-actions">
               <button class="btn primary" id="btnCleanStray" disabled>Clean Stray Update Files</button>
+              <button class="btn secondary hidden" id="btnInspectMtp">Inspect MTP Storage</button>
             </div>
           </div>
 
@@ -207,43 +302,98 @@
         <div class="cards-grid">
           <div class="card">
             <h3>1. Clean Filler &amp; Prep</h3>
-            <p class="muted">Free up storage after OTA protection is active so Hotfix / KUAL / KOReader fit easily (need ~220 MB free).</p>
+            <p class="muted">Free up storage after OTA protection is active so Hotfix / KUAL / KOReader fit easily.</p>
             <button class="btn secondary" id="btnCleanFillers4" disabled>Clean Filler Files</button>
           </div>
 
           <div class="card">
-            <h3>2. Universal Hotfix</h3>
-            <p class="muted">Downloads <code>Update_hotfix_universal.bin</code> from <code>KindleModding/Hotfix</code> and copies it to Kindle root. Run via <em>Update Your Kindle</em>, then open the Hotfix booklet.</p>
+            <h3>2. Universal Hotfix (Legacy)</h3>
+            <p class="muted">Downloads <code>Update_hotfix_universal.bin</code> from <code>KindleModding/Hotfix</code> and copies to Kindle. Run via <em>Update Your Kindle</em>, then open Hotfix booklet.</p>
             <button class="btn primary" id="btnInstallHotfix" disabled>Install Universal Hotfix</button>
           </div>
 
           <div class="card">
-            <h3>3. KUAL + MRPI</h3>
-            <p class="muted">Downloads MRPI + KUAL Booklet (auto-selects coplate for &ge; 5.9) and places them on Kindle. Afterwards type <code>;log mrpi</code> in Kindle search.</p>
+            <h3>3. KUAL + MRPI (Legacy)</h3>
+            <p class="muted">Downloads MRPI + KUAL Booklet (auto-selects coplate for &ge; 5.9) and places on Kindle. Then type <code>;log mrpi</code> in Kindle search.</p>
             <button class="btn primary" id="btnInstallKualMrpi" disabled>Install KUAL &amp; MRPI</button>
           </div>
 
           <div class="card">
             <h3>4. Disable OTA Updates</h3>
-            <p class="muted">Installs <code>renameotabin</code> (&ge; 5.11) or <code>update.bin.tmp.partial</code> (&le; 5.10). In KUAL: <em>Rename OTA Binaries &rarr; Rename</em> (Restore before updating).</p>
+            <p class="muted">Installs <code>renameotabin</code> (&ge; 5.11) or <code>update.bin.tmp.partial</code> (&le; 5.10). In KUAL: <em>Rename OTA Binaries &rarr; Rename</em>.</p>
             <button class="btn primary" id="btnInstallOtaBlocker" disabled>Install OTA Blocker</button>
           </div>
 
           <div class="card">
-            <h3>5. Install KOReader (USB)</h3>
-            <p class="muted">Downloads latest KOReader (<code>kindlehf</code> for &ge; 5.16.3, <code>kindlepw2</code> for older) and extracts directly onto Kindle.</p>
+            <h3>5. Install KOReader (USB/MTP)</h3>
+            <p class="muted">Downloads latest KOReader (<code>kindlehf</code> for &ge; 5.16.3, <code>kindlepw2</code> for older) and copies onto Kindle.</p>
             <button class="btn primary" id="btnInstallKoreader" disabled>Install KOReader</button>
           </div>
 
           <div class="card">
             <h3>6. Modern KPM Commands</h3>
-            <p class="muted">If your exploit (e.g. V&eacute;ra / hdnext) installed KPM, connect to Wi-Fi and enter in the Kindle search bar:</p>
+            <p class="muted">On modern <code>hdnext</code> breaks (V&eacute;ra, Nosebleed, SpringBreak, Shadow), connect Wi-Fi and enter in Kindle search:</p>
             <div class="code-chips">
               <button class="chip" data-copy=";kpm update">;kpm update</button>
               <button class="chip" data-copy=";kpm install koreader">;kpm install koreader</button>
+              <button class="chip" data-copy=";kpm install jobman">;kpm install jobman</button>
               <button class="chip" data-copy=";kpm launch koreader">;kpm launch koreader</button>
               <button class="chip" data-copy=";log mrpi">;log mrpi</button>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 5: Extras, Backups, Verifier & Diagnostics -->
+      <section class="step-panel" id="step-5">
+        <div class="cards-grid">
+          <div class="card">
+            <h3>Backup &amp; Restore Vault</h3>
+            <p class="muted">Backs up <code>.assets</code>, <code>extensions/</code>, <code>koreader/settings</code>, and <code>.sh</code> scriptlets per serial.</p>
+            <button class="btn primary" id="btnCreateBackup" disabled>Backup Kindle Now</button>
+            <select id="selectBackupToRestore" class="compact-select"></select>
+            <button class="btn secondary" id="btnRestoreBackup" disabled>Restore Selected Backup</button>
+          </div>
+
+          <div class="card">
+            <h3>OTA Guard &amp; .bin Verifier</h3>
+            <p class="muted">Track <code>renameotabin</code> state and verify update <code>.bin</code> headers before copying to Kindle.</p>
+            <label class="checkbox">
+              <input type="checkbox" id="chkOtaRenamed" />
+              <span><code>renameotabin</code> Rename is currently active (remind before Hotfix/OTA)</span>
+            </label>
+            <button class="btn secondary" id="btnVerifyBin">Verify Update .bin File...</button>
+            <div id="binVerifyResult" class="status-box">No .bin verified yet.</div>
+          </div>
+
+          <div class="card">
+            <h3>Homebrew &amp; KOPlugins</h3>
+            <p class="muted">One-click install for Shadow cleanup and popular KOReader plugins into <code>koreader/plugins/</code>.</p>
+            <button class="btn secondary" id="btnShadowCleanup" disabled>Install Shadow Cleanup (.sh)</button>
+            <div class="row-two">
+              <select id="selectKoPlugin" class="compact-select"></select>
+              <button class="btn primary" id="btnInstallKoPlugin" disabled>Install Plugin</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Custom Scriptlet Builder</h3>
+            <p class="muted">Creates an LF-formatted <code>.sh</code> scriptlet in Kindle <code>documents/</code> using official FBInk headers.</p>
+            <input type="text" id="scriptletName" placeholder="Scriptlet Name (e.g. Clear Cache)" class="compact-input" />
+            <textarea id="scriptletBody" rows="3" placeholder="echo 'Hello Kindle!'" class="compact-input"></textarea>
+            <label class="checkbox">
+              <input type="checkbox" id="scriptletFbink" checked />
+              <span>Show stdout on screen via FBInk</span>
+            </label>
+            <button class="btn primary" id="btnCreateScriptlet" disabled>Deploy Scriptlet to Kindle</button>
+          </div>
+
+          <div class="card">
+            <h3>Diagnostics &amp; App Updates</h3>
+            <p class="muted">Export sanitized logs + device info for support, or check GitHub for newer KindleCrack releases.</p>
+            <button class="btn secondary" id="btnExportDiagnostics">Export Diagnostics .zip</button>
+            <button class="btn secondary" id="btnCheckAppUpdate">Check for KindleCrack Updates</button>
+            <div id="appUpdateStatus" class="status-box">Version status not checked yet.</div>
           </div>
         </div>
       </section>
