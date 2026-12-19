@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://raw.githubusercontent.com https://kindlemodding.org;" />
   <title>KindleCrack — Automated kindlemodding.org Assistant</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -39,7 +39,9 @@
       </div>
 
       <div class="device-actions">
-        <button class="btn secondary" id="btnSyncOfficial" title="Update available breaks and methods from KindleModding/kindlemodding.github.io">Sync Official Breaks</button>
+        <button class="btn ghost" id="btnToggleTheme" title="Switch Dark / E-Ink Light Theme">E-Ink Theme</button>
+        <button class="btn ghost" id="btnToggleMini" title="Compact floating companion window">Mini</button>
+        <button class="btn secondary" id="btnSyncOfficial" title="Update available breaks and methods from KindleModding/kindlemodding.github.io">Sync Breaks</button>
         <button class="btn secondary" id="btnRefreshUsb">Refresh USB</button>
         <button class="btn secondary" id="btnPickFolder">Pick Folder</button>
         <button class="btn warning" id="btnEject" disabled>Safe Eject</button>
@@ -70,7 +72,15 @@
       </button>
       <button class="step-tab" data-step="5">
         <span class="step-num">5</span>
-        <span>Extras &amp; Vault</span>
+        <span>Homebrew &amp; Vault</span>
+      </button>
+      <button class="step-tab" data-step="6">
+        <span class="step-num">6</span>
+        <span>Media &amp; Books</span>
+      </button>
+      <button class="step-tab" data-step="7">
+        <span class="step-num">7</span>
+        <span>SSH, .bin &amp; Recovery</span>
       </button>
     </nav>
 
@@ -85,7 +95,7 @@
               <span class="badge" id="expressSyncBadge">Official Catalog</span>
             </div>
             <p class="muted">
-              Automates every USB/PC step in one click (supports Mass Storage &amp; MTP) and leaves only the physically unavoidable Kindle taps.
+              Automates every USB/PC step in one click (Mass Storage &amp; MTP) and leaves only the physically unavoidable Kindle taps.
             </p>
 
             <div class="form-grid">
@@ -144,10 +154,17 @@
               Plug in your Kindle and enter your firmware, then click <strong>1-Click Pre-Jailbreak &amp; Prep</strong>.
             </p>
             <div id="expressUrlBanner" class="url-banner hidden">
-              <span class="muted">Open this URL in your Kindle Browser:</span>
+              <span class="muted">Open this URL in your Kindle Browser (or scan QR / use Local Helper Server):</span>
               <div class="row-between">
                 <code id="expressBrowserUrl" class="big-url"></code>
                 <button class="btn secondary" id="btnCopyExpressUrl">Copy URL</button>
+              </div>
+              <div class="qr-row">
+                <div id="expressQrContainer" class="qr-box"></div>
+                <div class="qr-actions">
+                  <button class="btn secondary" id="btnToggleHelperServer">Start Local Helper Server</button>
+                  <small class="muted" id="helperServerStatus">Serves a tap-friendly launcher &amp; staged payloads on your LAN.</small>
+                </div>
               </div>
             </div>
             <ol class="checklist" id="expressMinimalList">
@@ -224,7 +241,7 @@
           <div class="card">
             <h2>1. Clean Stray Amazon Update Files</h2>
             <p class="muted">
-              Removes leftover <code>update.bin.tmp.partial</code>, <code>update.partial.bin</code>, or unapplied OTA <code>.bin</code> files from the Kindle root (works on Mass Storage &amp; MTP).
+              Removes leftover <code>update.bin.tmp.partial</code>, <code>update.partial.bin</code>, or unapplied OTA <code>.bin</code> files (Mass Storage &amp; MTP).
             </p>
             <div id="strayFilesStatus" class="status-box">Connect a Kindle to scan.</div>
             <div class="row-actions">
@@ -287,8 +304,8 @@
           </div>
 
           <div class="card">
-            <h2>On-Device Steps (Manual Kindle Taps)</h2>
-            <p class="muted">Physical screen taps cannot run over USB until jailbroken. Follow these steps in order:</p>
+            <h2>On-Device Steps &amp; Official Screenshots</h2>
+            <p class="muted">Follow these steps in order (official <code>kindlemodding.org</code> images appear inline when available):</p>
             <ol class="checklist" id="jbChecklist"></ol>
             <div class="row-actions mt-16">
               <button class="btn primary" id="btnNextToPost">Jailbreak Succeeded &rarr; Post-Jailbreak</button>
@@ -308,7 +325,7 @@
 
           <div class="card">
             <h3>2. Universal Hotfix (Legacy)</h3>
-            <p class="muted">Downloads <code>Update_hotfix_universal.bin</code> from <code>KindleModding/Hotfix</code> and copies to Kindle. Run via <em>Update Your Kindle</em>, then open Hotfix booklet.</p>
+            <p class="muted">Downloads <code>Update_hotfix_universal.bin</code> from <code>KindleModding/Hotfix</code> and copies to Kindle. Auto-snapshots before writing.</p>
             <button class="btn primary" id="btnInstallHotfix" disabled>Install Universal Hotfix</button>
           </div>
 
@@ -344,36 +361,34 @@
         </div>
       </section>
 
-      <!-- STEP 5: Extras, Backups, Verifier & Diagnostics -->
+      <!-- STEP 5: Homebrew Store, Vault & Scriptlets -->
       <section class="step-panel" id="step-5">
         <div class="cards-grid">
           <div class="card">
-            <h3>Backup &amp; Restore Vault</h3>
-            <p class="muted">Backs up <code>.assets</code>, <code>extensions/</code>, <code>koreader/settings</code>, and <code>.sh</code> scriptlets per serial.</p>
+            <h3>Curated Homebrew Store</h3>
+            <p class="muted">Install core utilities, cleanup scriptlets, and KOPlugins directly to your Kindle.</p>
+            <select id="selectHomebrewItem" class="compact-select"></select>
+            <p class="muted" id="homebrewItemDesc"></p>
+            <button class="btn primary" id="btnInstallHomebrew" disabled>Install Selected Homebrew</button>
+          </div>
+
+          <div class="card">
+            <h3>Backup, Auto-Snapshots &amp; Rollback</h3>
+            <p class="muted">Manual backups plus automatic pre-write snapshots before AdBreak, Hotfix, or Restore.</p>
             <button class="btn primary" id="btnCreateBackup" disabled>Backup Kindle Now</button>
             <select id="selectBackupToRestore" class="compact-select"></select>
-            <button class="btn secondary" id="btnRestoreBackup" disabled>Restore Selected Backup</button>
+            <button class="btn secondary" id="btnRestoreBackup" disabled>Restore Selected Backup / Snapshot</button>
           </div>
 
           <div class="card">
-            <h3>OTA Guard &amp; .bin Verifier</h3>
-            <p class="muted">Track <code>renameotabin</code> state and verify update <code>.bin</code> headers before copying to Kindle.</p>
+            <h3>OTA Guard &amp; Quick Check</h3>
+            <p class="muted">Track <code>renameotabin</code> state per serial and run a quick <code>.bin</code> header check.</p>
             <label class="checkbox">
               <input type="checkbox" id="chkOtaRenamed" />
-              <span><code>renameotabin</code> Rename is currently active (remind before Hotfix/OTA)</span>
+              <span><code>renameotabin</code> Rename active (remind before Hotfix/OTA)</span>
             </label>
-            <button class="btn secondary" id="btnVerifyBin">Verify Update .bin File...</button>
+            <button class="btn secondary" id="btnVerifyBin">Quick Verify .bin File...</button>
             <div id="binVerifyResult" class="status-box">No .bin verified yet.</div>
-          </div>
-
-          <div class="card">
-            <h3>Homebrew &amp; KOPlugins</h3>
-            <p class="muted">One-click install for Shadow cleanup and popular KOReader plugins into <code>koreader/plugins/</code>.</p>
-            <button class="btn secondary" id="btnShadowCleanup" disabled>Install Shadow Cleanup (.sh)</button>
-            <div class="row-two">
-              <select id="selectKoPlugin" class="compact-select"></select>
-              <button class="btn primary" id="btnInstallKoPlugin" disabled>Install Plugin</button>
-            </div>
           </div>
 
           <div class="card">
@@ -394,6 +409,123 @@
             <button class="btn secondary" id="btnExportDiagnostics">Export Diagnostics .zip</button>
             <button class="btn secondary" id="btnCheckAppUpdate">Check for KindleCrack Updates</button>
             <div id="appUpdateStatus" class="status-box">Version status not checked yet.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 6: Media, Fonts, Books & KOReader Config -->
+      <section class="step-panel" id="step-6">
+        <div class="cards-grid">
+          <div class="card">
+            <h3>Custom Screensaver Converter</h3>
+            <p class="muted" id="screensaverResHint">Converts JPG/PNG/WebP to exact grayscale Kindle PNG (<code>linkss/screensavers</code> &amp; <code>koreader/screensavers</code>).</p>
+            <div class="drop-zone" id="screensaverDropZone">Drop image(s) here or click Choose Image</div>
+            <input type="file" id="inputScreensaverFile" accept="image/*" multiple class="hidden" />
+            <button class="btn primary" id="btnPickScreensaver">Choose Image(s)...</button>
+          </div>
+
+          <div class="card">
+            <h3>1-Click Font Manager</h3>
+            <p class="muted">Installs <code>.ttf</code>/<code>.otf</code> fonts to Kindle <code>fonts/</code> (creates <code>USE_ALT_FONTS</code>) &amp; <code>koreader/fonts/</code>.</p>
+            <button class="btn primary" id="btnInstallFonts" disabled>Choose &amp; Install Font(s)...</button>
+          </div>
+
+          <div class="card">
+            <h3>Drag &amp; Drop Book Sideloader</h3>
+            <p class="muted" id="calibreStatusText">Checking Calibre ebook-convert availability...</p>
+            <div class="drop-zone" id="bookDropZone">Drop EPUB / PDF / CBZ / AZW3 / MOBI here</div>
+            <label class="checkbox">
+              <input type="checkbox" id="chkConvertAzw3" />
+              <span>Convert EPUB/CBZ/MOBI &rarr; AZW3 via Calibre before copy</span>
+            </label>
+            <button class="btn primary" id="btnPickBooks" disabled>Choose Book File(s)...</button>
+          </div>
+
+          <div class="card">
+            <h3>Cover &amp; Collection Repair</h3>
+            <p class="muted">Removes zero-byte/corrupt thumbnails in <code>system/thumbnails</code> so covers regenerate, and prunes stale KOReader collection entries.</p>
+            <button class="btn secondary" id="btnRepairCovers" disabled>Repair Covers &amp; Collections</button>
+          </div>
+
+          <div class="card">
+            <h3>KOReader Configurator &amp; Dicts</h3>
+            <p class="muted">Apply curated <code>settings.reader.lua</code> presets or install StarDict dictionaries into <code>koreader/data/dict/</code>.</p>
+            <select id="selectKoreaderPreset" class="compact-select"></select>
+            <input type="text" id="inputKosyncUrl" placeholder="Optional custom Kosync server URL" class="compact-input" />
+            <div class="row-actions">
+              <button class="btn primary" id="btnApplyKoreaderPreset" disabled>Apply Preset</button>
+              <button class="btn secondary" id="btnInstallDict" disabled>Install Dictionary...</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 7: SSH, .bin Inspector, Firmware, Recovery & Profiles -->
+      <section class="step-panel" id="step-7">
+        <div class="cards-grid">
+          <div class="card">
+            <h3>SSH / USBNetwork Bridge</h3>
+            <p class="muted">Connect over USBNetwork (<code>192.168.15.244</code>) or Wi-Fi to run commands &amp; tail logs without unplugging.</p>
+            <div class="row-two">
+              <input type="text" id="sshHost" value="192.168.15.244" placeholder="Host / IP" class="compact-input" />
+              <input type="text" id="sshUser" value="root" placeholder="Username" class="compact-input" />
+            </div>
+            <input type="password" id="sshPassword" placeholder="Password (leave empty if key/none)" class="compact-input" />
+            <div class="row-actions">
+              <button class="btn primary" id="btnSshTest">Test SSH</button>
+              <button class="btn secondary" id="btnSshMrpi">Run MRPI</button>
+              <button class="btn secondary" id="btnSshLogs">Tail Logs</button>
+            </div>
+            <div class="row-two">
+              <input type="text" id="sshCustomCmd" placeholder="Custom shell command..." class="compact-input" />
+              <button class="btn secondary" id="btnSshExec">Run</button>
+            </div>
+            <pre id="sshOutputBox" class="status-box pre-box">Not connected yet.</pre>
+          </div>
+
+          <div class="card">
+            <h3>Full .bin Inspector &amp; Unpacker</h3>
+            <p class="muted">Inspect Kindle OTA header magic, source/target revisions, target device hex ID, MD5, and unpack payloads.</p>
+            <div class="row-actions">
+              <button class="btn primary" id="btnInspectBinFull">Inspect .bin Package...</button>
+              <button class="btn secondary" id="btnUnpackBin" disabled>Unpack .bin...</button>
+            </div>
+            <pre id="binInspectOutput" class="status-box pre-box">Select a .bin file to inspect.</pre>
+          </div>
+
+          <div class="card">
+            <h3>Official Firmware Safety Lookup</h3>
+            <p class="muted">Check official model metadata &amp; whether updating/downgrading keeps jailbreak compatibility.</p>
+            <select id="fwLookupModel" class="compact-select"></select>
+            <div class="row-two">
+              <input type="text" id="fwLookupCurrent" placeholder="Current FW (e.g. 5.17.1)" class="compact-input" />
+              <input type="text" id="fwLookupTarget" placeholder="Target FW (e.g. 5.19.6)" class="compact-input" />
+            </div>
+            <button class="btn primary" id="btnEvaluateFw">Check Compatibility</button>
+            <div id="fwLookupOutput" class="status-box">Select model and firmware to check.</div>
+          </div>
+
+          <div class="card">
+            <h3>Recovery &amp; Unbrick Wizard</h3>
+            <p class="muted">Step-by-step recovery help for bootloops, blocked hotfixes, and stuck exploits.</p>
+            <select id="selectRecoveryIssue" class="compact-select"></select>
+            <ol class="checklist" id="recoveryStepsList"></ol>
+            <button class="btn danger" id="btnFactoryTrigger" disabled>Write DO_FACTORY_RESTORE Trigger</button>
+          </div>
+
+          <div class="card">
+            <h3>Multi-Kindle Profiles</h3>
+            <p class="muted">Save named profiles with firmware history &amp; notes for each Kindle you mod.</p>
+            <select id="selectProfile" class="compact-select"></select>
+            <div class="row-two">
+              <input type="text" id="profileNickname" placeholder="Nickname (e.g. Living Room PW5)" class="compact-input" />
+              <input type="text" id="profileNotes" placeholder="Notes (e.g. AdBreak + KOReader)" class="compact-input" />
+            </div>
+            <div class="row-actions">
+              <button class="btn primary" id="btnSaveProfile">Save Current Kindle Profile</button>
+              <button class="btn secondary" id="btnLoadProfile">Load</button>
+              <button class="btn danger" id="btnDeleteProfile">Delete</button>
+            </div>
           </div>
         </div>
       </section>

@@ -101,6 +101,83 @@ function listBackups(backupBaseDir) {
     .sort((a, b) => b.mtime.localeCompare(a.mtime));
 }
 
+/**
+ * Create an automatic lightweight snapshot before risky writes (AdBreak, Hotfix, Restore),
+ * pruning old auto-snapshots beyond `maxKeep`.
+ */
+function autoSnapshotBeforeRiskyWrite(kindleRoot, backupBaseDir, serial, label = 'auto', maxKeep = 10) {
+  if (!kindleRoot || !fs.existsSync(kindleRoot)) return null;
+  const autoDir = path.join(backupBaseDir, 'auto-snapshots');
+  const res = createKindleBackup(kindleRoot, autoDir, `${serial || 'kindle'}_${label}`);
+
+  try {
+    const entries = listBackups(autoDir);
+    for (const stale of entries.slice(maxKeep)) {
+      fs.rmSync(stale.path, { recursive: true, force: true });
+    }
+  } catch {
+    // Best-effort pruning
+  }
+  return res;
+}
+
+/**
+ * Manage named Multi-Kindle profiles (nickname, serial, modelId, firmwareHistory, installedPackages, notes).
+ */
+function loadProfiles(profilesFilePath) {
+  try {
+    if (!fs.existsSync(profilesFilePath)) return {};
+    const parsed = JSON.parse(fs.readFileSync(profilesFilePath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function listProfiles(profilesFilePath) {
+  const all = loadProfiles(profilesFilePath);
+  return Object.values(all).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+}
+
+function saveProfile(profilesFilePath, profile) {
+  const serial = String(profile.serial || '').trim().toUpperCase();
+  if (!serial) throw new Error('Profile requires a serial number (or identifier).');
+  const all = loadProfiles(profilesFilePath);
+  const existing = all[serial] || {};
+  const fwHistory = Array.isArray(existing.firmwareHistory) ? [...existing.firmwareHistory] : [];
+  if (profile.firmware && !fwHistory.includes(profile.firmware)) {
+    fwHistory.push(profile.firmware);
+  }
+  const pkgs = Array.isArray(existing.installedPackages) ? [...existing.installedPackages] : [];
+  for (const pkg of profile.addPackages || []) {
+    if (pkg && !pkgs.includes(pkg)) pkgs.push(pkg);
+  }
+
+  all[serial] = {
+    serial,
+    nickname: profile.nickname || existing.nickname || serial,
+    modelId: profile.modelId || existing.modelId || null,
+    firmware: profile.firmware || existing.firmware || null,
+    firmwareHistory: fwHistory,
+    installedPackages: pkgs,
+    notes: profile.notes !== undefined ? profile.notes : existing.notes || '',
+    updatedAt: new Date().toISOString(),
+  };
+
+  fs.mkdirSync(path.dirname(profilesFilePath), { recursive: true });
+  fs.writeFileSync(profilesFilePath, JSON.stringify(all, null, 2));
+  return all[serial];
+}
+
+function deleteProfile(profilesFilePath, serial) {
+  const key = String(serial || '').trim().toUpperCase();
+  const all = loadProfiles(profilesFilePath);
+  delete all[key];
+  fs.mkdirSync(path.dirname(profilesFilePath), { recursive: true });
+  fs.writeFileSync(profilesFilePath, JSON.stringify(all, null, 2));
+  return { deleted: key };
+}
+
 function restoreKindleBackup(backupDir, kindleRoot) {
   const safeRoot = assertSafeKindleRoot(kindleRoot);
   if (!backupDir || !fs.existsSync(backupDir)) {
@@ -213,11 +290,15 @@ function exportDiagnosticsBundle(destZipPath, payload) {
 
 module.exports = {
   VALID_BIN_MAGICS,
+  autoSnapshotBeforeRiskyWrite,
   createKindleBackup,
+  deleteProfile,
   exportDiagnosticsBundle,
   getDeviceState,
   listBackups,
+  listProfiles,
   restoreKindleBackup,
+  saveProfile,
   updateDeviceState,
   verifyUpdateBinFile,
 };

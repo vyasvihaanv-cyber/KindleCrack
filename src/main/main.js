@@ -31,20 +31,54 @@ const {
   installUsbJailbreakPayload,
 } = require('../core/postJailbreak');
 const {
+  autoSnapshotBeforeRiskyWrite,
   createKindleBackup,
+  deleteProfile,
   exportDiagnosticsBundle,
   getDeviceState,
   listBackups,
+  listProfiles,
   restoreKindleBackup,
+  saveProfile,
   updateDeviceState,
   verifyUpdateBinFile,
 } = require('../core/deviceVault');
 const {
+  HOMEBREW_CATALOG,
+  KOREADER_PRESETS,
   RECOMMENDED_KOPLUGINS,
+  applyKoreaderPreset,
   createCustomScriptlet,
+  installHomebrewItem,
   installKoPluginFromRepo,
+  installKoreaderDictionary,
   installShadowCleanupScriptlet,
 } = require('../core/homebrewExtras');
+const {
+  detectCalibreConvert,
+  getScreenResolutionForModel,
+  installCustomFonts,
+  installScreensaverPng,
+  repairBookCoversAndCollections,
+  sideloadBooks,
+} = require('../core/mediaAndBooks');
+const {
+  evaluateFirmwareTransition,
+  inspectUpdateBinFull,
+  unpackUpdateBin,
+} = require('../core/binInspector');
+const { RECOVERY_GUIDES, createFactoryRestoreTrigger } = require('../core/recoveryCatalog');
+const {
+  execSshCommand,
+  fetchRemoteKindleLogs,
+  testSshConnection,
+  triggerRemotePackageAction,
+} = require('../core/sshBridge');
+const {
+  generateQrSvg,
+  startHelperServer,
+  stopHelperServer,
+} = require('../core/localHelperServer');
 const { runExpressPostJailbreak, runExpressPreJailbreak } = require('../core/autoPilot');
 const { checkForAppUpdate } = require('../core/selfUpdater');
 
@@ -59,6 +93,7 @@ function getWorkPaths() {
     backupDir: path.join(base, 'backups'),
     syncDir: path.join(base, 'official-sync'),
     stateFilePath: path.join(base, 'device-state.json'),
+    profilesFilePath: path.join(base, 'device-profiles.json'),
   };
 }
 
@@ -92,10 +127,10 @@ function loadInitialSyncedCatalog() {
 function createWindow() {
   const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
   mainWindow = new BrowserWindow({
-    width: 1220,
-    height: 850,
-    minWidth: 980,
-    minHeight: 700,
+    width: 1240,
+    height: 860,
+    minWidth: 420,
+    minHeight: 580,
     backgroundColor: '#0d1015',
     title: `KindleCrack v${pkg.version} — Automated kindlemodding.org Assistant`,
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
@@ -120,7 +155,22 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  stopHelperServer().catch(() => {});
   if (process.platform !== 'darwin') app.quit();
+});
+
+// --- Window Mode ---
+
+ipcMain.handle('window:setMiniMode', (_e, enabled) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (enabled) {
+    mainWindow.setSize(460, 720);
+    mainWindow.setAlwaysOnTop(true);
+  } else {
+    mainWindow.setAlwaysOnTop(false);
+    mainWindow.setSize(1240, 860);
+  }
+  return Boolean(enabled);
 });
 
 // --- Device & Dialog Handlers ---
@@ -143,10 +193,19 @@ ipcMain.handle('device:eject', async (_e, driveLetter) => {
 
 ipcMain.handle('dialog:pickDirectory', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Select Mounted Kindle Root Folder',
+    title: 'Select Folder',
     properties: ['openDirectory'],
   });
   return result.canceled ? null : result.filePaths[0];
+});
+
+ipcMain.handle('dialog:pickFiles', async (_e, opts = {}) => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: opts.title || 'Select Files',
+    filters: opts.filters || undefined,
+    properties: opts.multi ? ['openFile', 'multiSelections'] : ['openFile'],
+  });
+  return result.canceled ? [] : result.filePaths;
 });
 
 ipcMain.handle('dialog:pickBinFile', async () => {
@@ -193,7 +252,7 @@ ipcMain.handle('catalog:fetchGuide', async (_e, methodId) => {
     const guide = await fetchOfficialMethodGuide(method);
     if (guide) {
       applySyncedMethodGuide(methodId, guide);
-      sendLog('info', `Updated live steps for ${method.name} from official repo.`);
+      sendLog('info', `Updated live steps & screenshots for ${method.name} from official repo.`);
     }
     return getAllMethods().find((m) => m.id === methodId);
   } catch {
@@ -290,6 +349,7 @@ ipcMain.handle('jb:runUsb', async (_e, { methodId, target }) => {
     if (!target?.rootPath) {
       throw new Error('AdBreak .assets injection requires USB Mass Storage mode.');
     }
+    autoSnapshotBeforeRiskyWrite(target.rootPath, ctx.backupDir, null, 'pre_adbreak');
     const res = await runAutomatedAdBreak(target.rootPath, ctx);
     sendLog('success', `AdBreak ${res.tag} ready on Kindle!`);
     return res;
@@ -307,8 +367,8 @@ ipcMain.handle('jb:runUsb', async (_e, { methodId, target }) => {
   return res;
 });
 
-ipcMain.handle('post:hotfix', async (_e, target) => {
-  const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
+ipcMain.handle('post:hotfix', async (_e, { target, serial }) => {
+  const ctx = { ...getWorkPaths(), serial, onLog: (msg) => sendLog('info', msg) };
   const res = await installUniversalHotfix(target, ctx);
   sendLog('success', `Hotfix ${res.tag} ready on Kindle.`);
   return res;
@@ -335,7 +395,142 @@ ipcMain.handle('post:koreader', async (_e, { target, firmware }) => {
   return res;
 });
 
-// --- Vault, Backups, Verifier & Extras ---
+// --- SSH Bridge & QR/Local HTTP Helper ---
+
+ipcMain.handle('ssh:test', async (_e, config) => {
+  sendLog('info', `Connecting via SSH to ${config.host || '192.168.15.244'}...`);
+  const res = await testSshConnection(config);
+  sendLog('success', `SSH connected: ${res.info.split('\n')[0]}`);
+  return res;
+});
+
+ipcMain.handle('ssh:exec', async (_e, { config, command }) => {
+  const res = await execSshCommand(config, command);
+  sendLog('info', `SSH [$ ${command}] -> exit ${res.code}`);
+  return res;
+});
+
+ipcMain.handle('ssh:logs', async (_e, { config, lines }) => {
+  return fetchRemoteKindleLogs(config, lines);
+});
+
+ipcMain.handle('ssh:trigger', async (_e, { config, action }) => {
+  sendLog('info', `Triggering remote SSH action: ${action}...`);
+  const res = await triggerRemotePackageAction(config, action);
+  sendLog('success', `SSH ${action} completed (exit ${res.code}).`);
+  return res;
+});
+
+ipcMain.handle('helper:qr', async (_e, text) => generateQrSvg(text));
+
+ipcMain.handle('helper:start', async () => {
+  const { workDir } = getWorkPaths();
+  const res = await startHelperServer({ cacheDir: path.join(workDir, 'cache') });
+  sendLog('success', `Local Kindle helper server running at ${res.url}`);
+  return res;
+});
+
+ipcMain.handle('helper:stop', async () => {
+  const res = await stopHelperServer();
+  sendLog('info', 'Stopped local Kindle helper server.');
+  return res;
+});
+
+// --- Media, Fonts, Books & Covers ---
+
+ipcMain.handle('media:getResolution', (_e, modelId) => getScreenResolutionForModel(modelId));
+
+ipcMain.handle('media:installScreensaver', async (_e, payload) => {
+  const { workDir } = getWorkPaths();
+  const res = await installScreensaverPng(payload.target, {
+    fileName: payload.fileName,
+    pngBase64: payload.pngBase64,
+    workDir,
+  });
+  sendLog('success', `Screensaver ${res.fileName} installed.`);
+  return res;
+});
+
+ipcMain.handle('media:installFonts', async (_e, { target, fontPaths }) => {
+  const { workDir } = getWorkPaths();
+  const res = await installCustomFonts(target, fontPaths, workDir);
+  sendLog('success', `Installed font(s): ${res.installed.join(', ')}`);
+  return res;
+});
+
+ipcMain.handle('media:detectCalibre', () => detectCalibreConvert());
+
+ipcMain.handle('media:sideloadBooks', async (_e, payload) => {
+  const { workDir } = getWorkPaths();
+  sendLog('info', `Copying ${payload.bookPaths.length} book(s) to Kindle...`);
+  const res = await sideloadBooks(payload.target, payload.bookPaths, {
+    convertToAzw3: payload.convertToAzw3,
+    targetSubdir: payload.targetSubdir || 'documents',
+    workDir,
+  });
+  sendLog('success', `Sideloaded book(s): ${res.copied.join(', ')}`);
+  return res;
+});
+
+ipcMain.handle('media:repairCovers', (_e, rootPath) => {
+  const res = repairBookCoversAndCollections(rootPath);
+  sendLog(
+    'success',
+    `Cover repair complete: removed ${res.removedCorruptThumbs.length} corrupt thumbnail(s), pruned ${res.prunedMissingBooks} stale collection item(s).`
+  );
+  return res;
+});
+
+// --- Homebrew Store & KOReader Configurator ---
+
+ipcMain.handle('extras:catalog', () => ({
+  koplugins: RECOMMENDED_KOPLUGINS,
+  homebrew: HOMEBREW_CATALOG,
+  koreaderPresets: Object.entries(KOREADER_PRESETS).map(([id, p]) => ({ id, name: p.name })),
+}));
+
+ipcMain.handle('extras:installHomebrew', async (_e, { target, itemId }) => {
+  const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
+  const res = await installHomebrewItem(target, itemId, ctx);
+  sendLog('success', `Homebrew item installed (${itemId}).`);
+  return res;
+});
+
+ipcMain.handle('extras:koreaderPreset', async (_e, payload) => {
+  const { workDir } = getWorkPaths();
+  const res = await applyKoreaderPreset(payload.target, payload.presetId, {
+    customSyncServer: payload.customSyncServer,
+    workDir,
+  });
+  sendLog('success', `Applied KOReader preset: ${res.preset}`);
+  return res;
+});
+
+ipcMain.handle('extras:koreaderDict', async (_e, { target, dictPath }) => {
+  const { workDir } = getWorkPaths();
+  const res = await installKoreaderDictionary(target, dictPath, workDir);
+  sendLog('success', `Installed StarDict dictionary: ${res.dictionary}`);
+  return res;
+});
+
+ipcMain.handle('extras:shadowCleanup', async (_e, target) => {
+  const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
+  return installShadowCleanupScriptlet(target, ctx);
+});
+
+ipcMain.handle('extras:createScriptlet', async (_e, { target, ...opts }) => {
+  const { workDir } = getWorkPaths();
+  const res = await createCustomScriptlet(target, { ...opts, workDir });
+  sendLog('success', `Scriptlet "${res.fileName}" copied to Kindle documents/.`);
+  return res;
+});
+
+ipcMain.handle('extras:koplugin', async (_e, { target, pluginId }) => {
+  const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
+  return installKoPluginFromRepo(target, pluginId, ctx);
+});
+
+// --- Vault, Backups, Profiles, .bin Inspector & Recovery ---
 
 ipcMain.handle('vault:getState', (_e, serial) => {
   const { stateFilePath } = getWorkPaths();
@@ -361,11 +556,35 @@ ipcMain.handle('vault:listBackups', () => {
   return listBackups(backupDir);
 });
 
+ipcMain.handle('vault:listAutoSnapshots', () => {
+  const { backupDir } = getWorkPaths();
+  return listBackups(path.join(backupDir, 'auto-snapshots'));
+});
+
 ipcMain.handle('vault:restore', (_e, { backupDir, rootPath }) => {
+  const paths = getWorkPaths();
+  autoSnapshotBeforeRiskyWrite(rootPath, paths.backupDir, null, 'pre_restore');
   sendLog('info', `Restoring backup from ${backupDir}...`);
   const res = restoreKindleBackup(backupDir, rootPath);
   sendLog('success', `Restored ${res.filesCopied} file(s) to Kindle.`);
   return res;
+});
+
+ipcMain.handle('profiles:list', () => {
+  const { profilesFilePath } = getWorkPaths();
+  return listProfiles(profilesFilePath);
+});
+
+ipcMain.handle('profiles:save', (_e, profile) => {
+  const { profilesFilePath } = getWorkPaths();
+  const saved = saveProfile(profilesFilePath, profile);
+  sendLog('success', `Saved device profile "${saved.nickname}" (${saved.serial}).`);
+  return saved;
+});
+
+ipcMain.handle('profiles:delete', (_e, serial) => {
+  const { profilesFilePath } = getWorkPaths();
+  return deleteProfile(profilesFilePath, serial);
 });
 
 ipcMain.handle('vault:verifyBin', (_e, { binPath, model }) => {
@@ -375,6 +594,31 @@ ipcMain.handle('vault:verifyBin', (_e, { binPath, model }) => {
   } else {
     sendLog('success', `Verified ${res.fileName}: ${res.magic} (${res.magicDescription})`);
   }
+  return res;
+});
+
+ipcMain.handle('bin:inspectFull', (_e, binPath) => inspectUpdateBinFull(binPath));
+
+ipcMain.handle('bin:unpack', async (_e, binPath) => {
+  const outRes = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose Output Folder to Unpack .bin',
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (outRes.canceled || !outRes.filePaths[0]) return null;
+  const res = await unpackUpdateBin(binPath, outRes.filePaths[0]);
+  sendLog('success', `Unpacked .bin via ${res.method} to ${res.outDir}`);
+  return res;
+});
+
+ipcMain.handle('firmware:evaluate', (_e, { modelId, currentFirmware, targetFirmware }) =>
+  evaluateFirmwareTransition(modelId, currentFirmware, targetFirmware)
+);
+
+ipcMain.handle('recovery:guides', () => RECOVERY_GUIDES);
+
+ipcMain.handle('recovery:factoryTrigger', (_e, rootPath) => {
+  const res = createFactoryRestoreTrigger(rootPath);
+  sendLog('warn', `Created DO_FACTORY_RESTORE trigger at ${res.flagPath}. Eject & hold Power 40s.`);
   return res;
 });
 
@@ -393,30 +637,9 @@ ipcMain.handle('vault:exportDiagnostics', async (_e, payload) => {
   return res;
 });
 
-ipcMain.handle('extras:catalog', () => ({ koplugins: RECOMMENDED_KOPLUGINS }));
-
-ipcMain.handle('extras:shadowCleanup', async (_e, target) => {
-  const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
-  return installShadowCleanupScriptlet(target, ctx);
-});
-
-ipcMain.handle('extras:createScriptlet', async (_e, { target, ...opts }) => {
-  const { workDir } = getWorkPaths();
-  const res = await createCustomScriptlet(target, { ...opts, workDir });
-  sendLog('success', `Scriptlet "${res.fileName}" copied to Kindle documents/.`);
-  return res;
-});
-
-ipcMain.handle('extras:koplugin', async (_e, { target, pluginId }) => {
-  const ctx = { ...getWorkPaths(), onLog: (msg) => sendLog('info', msg) };
-  return installKoPluginFromRepo(target, pluginId, ctx);
-});
-
 // --- Self Update & Shell ---
 
-ipcMain.handle('app:checkUpdate', async () => {
-  return checkForAppUpdate(pkg.version);
-});
+ipcMain.handle('app:checkUpdate', async () => checkForAppUpdate(pkg.version));
 
 ipcMain.handle('shell:openExternal', (_e, url) => {
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) {

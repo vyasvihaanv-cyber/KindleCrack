@@ -141,10 +141,128 @@ function inspectKindleFilesystem(rootPath) {
   return result;
 }
 
+function runCommand(cmd, args) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { windowsHide: true, timeout: 10000, maxBuffer: 2 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        reject(new Error(stderr ? stderr.trim() : err.message));
+        return;
+      }
+      resolve(stdout.trim());
+    });
+  });
+}
+
+async function detectPosixKindles() {
+  const candidateRoots = [];
+  if (process.platform === 'darwin') {
+    try {
+      for (const name of fs.readdirSync('/Volumes')) {
+        candidateRoots.push(path.join('/Volumes', name));
+      }
+    } catch {}
+  } else {
+    const user = process.env.USER || process.env.LOGNAME || '';
+    const bases = [`/media/${user}`, `/run/media/${user}`, '/media', '/mnt'];
+    for (const base of bases) {
+      try {
+        if (!fs.existsSync(base)) continue;
+        for (const name of fs.readdirSync(base)) {
+          candidateRoots.push(path.join(base, name));
+        }
+      } catch {}
+    }
+  }
+
+  let detectedSerial = null;
+  if (process.platform === 'darwin') {
+    try {
+      const ioreg = await runCommand('ioreg', ['-p', 'IOUSB', '-l']);
+      const match = ioreg.match(/"USB Serial Number"\s*=\s*"([^"]+)"/);
+      if (match && /^(G|B|9)[A-Z0-9]{11,19}$/i.test(match[1])) {
+        detectedSerial = match[1].toUpperCase();
+      }
+    } catch {}
+  } else {
+    try {
+      const usbBase = '/sys/bus/usb/devices';
+      if (fs.existsSync(usbBase)) {
+        for (const dev of fs.readdirSync(usbBase)) {
+          const vendorPath = path.join(usbBase, dev, 'idVendor');
+          const serialPath = path.join(usbBase, dev, 'serial');
+          if (fs.existsSync(vendorPath) && fs.readFileSync(vendorPath, 'utf8').trim().toLowerCase() === '1949') {
+            if (fs.existsSync(serialPath)) {
+              const s = fs.readFileSync(serialPath, 'utf8').trim().toUpperCase();
+              if (/^(G|B|9)[A-Z0-9]{11,19}$/.test(s)) detectedSerial = s;
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const matchedDrives = [];
+  for (const rootPath of candidateRoots) {
+    if (/kindle/i.test(path.basename(rootPath)) || hasKindleMarkers(rootPath)) {
+      const versionInfo = readKindleVersionFile(rootPath);
+      const fsInfo = inspectKindleFilesystem(rootPath);
+      let totalBytes = 0;
+      let freeBytes = 0;
+      try {
+        const st = fs.statfsSync(rootPath);
+        totalBytes = Number(st.blocks) * Number(st.bsize);
+        freeBytes = Number(st.bavail) * Number(st.bsize);
+      } catch {}
+      matchedDrives.push({
+        driveLetter: rootPath,
+        rootPath,
+        volumeName: path.basename(rootPath) || 'Kindle',
+        totalBytes,
+        freeBytes,
+        firmware: versionInfo.firmware,
+        rawVersionText: versionInfo.rawVersionText,
+        fsInfo,
+      });
+    }
+  }
+
+  const identifiedModel = detectedSerial ? identifyModelBySerial(detectedSerial) : null;
+  const mode = matchedDrives.length > 0 ? 'mass-storage' : detectedSerial ? 'mtp' : 'disconnected';
+  const primary = matchedDrives[0]
+    ? { ...matchedDrives[0], mode, serial: detectedSerial, model: identifiedModel }
+    : mode === 'mtp'
+    ? {
+        driveLetter: null,
+        rootPath: null,
+        volumeName: 'Kindle (USB)',
+        totalBytes: 0,
+        freeBytes: 0,
+        firmware: null,
+        rawVersionText: null,
+        fsInfo: null,
+        mode: 'mtp',
+        serial: detectedSerial,
+        model: identifiedModel,
+      }
+    : null;
+
+  return {
+    connected: mode !== 'disconnected',
+    mode,
+    drives: matchedDrives,
+    usbDevices: [],
+    serialCandidates: detectedSerial ? [detectedSerial] : [],
+    primary,
+  };
+}
+
 /**
- * Detect connected Amazon Kindle devices (USB Mass Storage and MTP) on Windows.
+ * Detect connected Amazon Kindle devices (USB Mass Storage and MTP) on Windows, macOS, and Linux.
  */
 async function detectConnectedKindles() {
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    return detectPosixKindles();
+  }
   if (process.platform !== 'win32') {
     return {
       connected: false,
@@ -152,7 +270,7 @@ async function detectConnectedKindles() {
       drives: [],
       usbDevices: [],
       primary: null,
-      note: 'Automatic USB detection currently targets Windows (manual path mode can still be used).',
+      note: 'Unsupported operating system for USB detection.',
     };
   }
 
@@ -263,14 +381,22 @@ async function detectConnectedKindles() {
 }
 
 /**
- * Safely eject a mounted Kindle USB drive letter on Windows.
- * @param {string} driveLetter e.g. "E:"
+ * Safely eject a mounted Kindle drive on Windows, macOS, or Linux.
+ * @param {string} driveOrPath e.g. "E:" on Windows or "/Volumes/Kindle" on macOS
  */
-async function ejectKindleDrive(driveLetter) {
-  if (!driveLetter || !/^[A-Z]:$/i.test(driveLetter.trim())) {
-    throw new Error(`Invalid drive letter for eject: ${driveLetter}`);
+async function ejectKindleDrive(driveOrPath) {
+  if (process.platform === 'darwin') {
+    await runCommand('diskutil', ['eject', driveOrPath]);
+    return { ejected: true, driveLetter: driveOrPath };
   }
-  const clean = driveLetter.trim().toUpperCase();
+  if (process.platform === 'linux') {
+    await runCommand('umount', [driveOrPath]);
+    return { ejected: true, driveLetter: driveOrPath };
+  }
+  if (!driveOrPath || !/^[A-Z]:$/i.test(driveOrPath.trim())) {
+    throw new Error(`Invalid drive letter for eject: ${driveOrPath}`);
+  }
+  const clean = driveOrPath.trim().toUpperCase();
   const script = `
     $shell = New-Object -ComObject Shell.Application
     $item = $shell.Namespace(17).ParseName("${clean}")

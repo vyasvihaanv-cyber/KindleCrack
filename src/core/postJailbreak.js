@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { compareFirmware } = require('./versionUtils');
+const { autoSnapshotBeforeRiskyWrite } = require('./deviceVault');
 const {
   copyPayloadToKindle,
   createLegacyOtaBlockerAny,
@@ -126,6 +127,9 @@ async function installUsbJailbreakPayload(method, target, context) {
  */
 async function installUniversalHotfix(target, context) {
   const resolvedTarget = resolveTarget(target);
+  if (resolvedTarget.rootPath && context.backupDir) {
+    autoSnapshotBeforeRiskyWrite(resolvedTarget.rootPath, context.backupDir, context.serial, 'pre_hotfix');
+  }
   const log = typeof context.onLog === 'function' ? context.onLog : () => {};
 
   log('Resolving latest KindleModding/Hotfix release...');

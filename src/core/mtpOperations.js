@@ -49,7 +49,11 @@ function buildMtpLocatorScript() {
       $storage = $devFolder.Items() | Select-Object -First 1
     }
     if ($null -eq $storage) {
-      throw "Kindle MTP Internal Storage is inaccessible. Unlock the Kindle screen and retry."
+      throw "Kindle MTP Internal Storage is locked or inaccessible. Wake and UNLOCK your Kindle screen (enter passcode if set), then retry."
+    }
+    $testItems = @($storage.GetFolder.Items())
+    if ($testItems.Count -eq 0) {
+      throw "Kindle MTP storage appears empty/locked. Unlock your Kindle screen so USB file access is enabled, then retry."
     }
   `;
 }
@@ -194,6 +198,27 @@ async function copyLocalToMtp(localPath, mtpSubdir = '') {
 }
 
 /**
+ * Copy a list of files to MTP with real file-by-file progress reporting.
+ * @param {string[]} localFiles
+ * @param {string} mtpSubdir
+ * @param {function} onProgress
+ */
+async function copyFilesWithMtpProgress(localFiles, mtpSubdir = '', onProgress = () => {}) {
+  const total = localFiles.length;
+  for (let i = 0; i < total; i++) {
+    const filePath = localFiles[i];
+    await copyLocalToMtp(filePath, mtpSubdir);
+    onProgress({
+      current: i + 1,
+      total,
+      percent: Math.round(((i + 1) / total) * 100),
+      fileName: path.basename(filePath),
+    });
+  }
+  return { copiedCount: total };
+}
+
+/**
  * Delete matching items by exact name from the MTP Kindle root or subfolder.
  * Uses Shell COM Delete verb when available.
  * @param {string[]} names
@@ -239,6 +264,7 @@ async function deleteFromMtp(names, mtpSubdir = '') {
 }
 
 module.exports = {
+  copyFilesWithMtpProgress,
   copyLocalToMtp,
   deleteFromMtp,
   inspectMtpStorage,

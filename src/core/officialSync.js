@@ -63,26 +63,36 @@ function htmlToCleanText(html) {
  */
 function parseOfficialGuideContent(content, guideUrl) {
   const steps = [];
-  const stepRegex = /<div\s+class=["']step["'][^>]*>([\s\S]*?)<\/div>\s*(?=<div\s+class=["']step["']|<div\s+class=["']buttons["']|<\/div>\s*<\/div>)/gi;
+  const stepMedia = [];
+  const normalizedGuide = guideUrl.endsWith('/') ? guideUrl : `${guideUrl}/`;
+  const relPath = guideUrl.replace(/^https?:\/\/[^/]+\//i, '').replace(/\/+$/, '');
 
-  // Simpler reliable extraction using heading + stepContent pairs
   const pairRegex = /<div\s+class=["']step["'][^>]*>\s*<h2[^>]*>([\s\S]*?)<\/h2>\s*<div\s+class=["']stepContent["'][^>]*>([\s\S]*?)<\/div>\s*<\/div>/gi;
   let match;
   while ((match = pairRegex.exec(content)) !== null) {
     const heading = htmlToCleanText(match[1]);
-    const body = htmlToCleanText(match[2]);
-    if (heading && body) {
-      steps.push(`${heading}: ${body}`);
-    } else if (heading || body) {
-      steps.push(heading || body);
+    const rawBody = match[2];
+    const body = htmlToCleanText(rawBody);
+    const stepText = heading && body ? `${heading}: ${body}` : heading || body;
+    if (stepText) {
+      steps.push(stepText);
+      const images = [];
+      const imgRegex = /<img[^>]+src=["']([^"']+)["']/gi;
+      let im;
+      while ((im = imgRegex.exec(rawBody)) !== null) {
+        const src = im[1].trim();
+        const rawUrl = src.startsWith('http')
+          ? src
+          : `${RAW_BASE}/content/${relPath}/${src.replace(/^\.\//, '')}`;
+        if (!images.includes(rawUrl)) images.push(rawUrl);
+      }
+      stepMedia.push({ heading, text: body, images });
     }
   }
 
-  // Extract download URLs (GitHub releases or local archive links like ./nosebleed.zip)
   const downloadUrls = [];
   const hrefRegex = /href=["']([^"']+)["']/gi;
   let hm;
-  const normalizedGuide = guideUrl.endsWith('/') ? guideUrl : `${guideUrl}/`;
   while ((hm = hrefRegex.exec(content)) !== null) {
     const href = hm[1].trim();
     if (
@@ -98,10 +108,7 @@ function parseOfficialGuideContent(content, guideUrl) {
     }
   }
 
-  // Fallback regex check in case stepRegex matched where pairRegex didn't
-  void stepRegex;
-
-  return { steps, downloadUrls };
+  return { steps, stepMedia, downloadUrls };
 }
 
 /**

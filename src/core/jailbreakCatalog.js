@@ -201,6 +201,7 @@ function buildMethodRecord(entry) {
       override.manualSteps || [
         `Open the official guide at ${guideUrl} and follow the steps for ${entry.name}.`,
       ],
+    stepMedia: syncedGuide?.stepMedia || [],
     syncedFromGuide: Boolean(syncedGuide),
   };
 }
