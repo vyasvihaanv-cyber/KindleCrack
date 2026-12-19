@@ -1,0 +1,60 @@
+{
+  "name": "kindlemodder",
+  "version": "1.0.0",
+  "description": "Automated desktop companion for the kindlemodding.org Kindle jailbreaking and post-jailbreak workflow",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "build:win": "electron-builder --win"
+  },
+  "build": {
+    "appId": "org.kindlemodding.kindlemodder",
+    "productName": "KindleModder",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-Portable.exe"
+    },
+    "nsis": {
+      "artifactName": "${productName}-Setup-${version}.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  },
+  "keywords": [
+    "kindle",
+    "kindlemodding",
+    "jailbreak",
+    "kual",
+    "mrpi",
+    "koreader"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "tar": "^7.5.10"
+  },
+  "devDependencies": {
+    "electron": "^41.0.3",
+    "electron-builder": "^26.18.0"
+  }
+}
