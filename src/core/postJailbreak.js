@@ -13,7 +13,7 @@ const {
   unwrapSingleRootFolder,
 } = require('./downloader');
 
-const USER_AGENT = 'KindleModder/1.0 (https://kindlemodding.org companion)';
+const USER_AGENT = 'KindleCrack/1.0 (https://kindlemodding.org companion)';
 
 /**
  * Fetch a page from kindlemodding.org and extract matching download URLs.
@@ -40,33 +40,74 @@ async function scrapeKindleModdingLinks(pageUrl, linkPattern) {
 }
 
 /**
- * Install a standard USB payload jailbreak (WinterBreak, WinterBreak2, LanguageBreak)
- * by downloading its latest GitHub release, extracting locally, and copying all files
- * (including hidden folders like .active_content_sandbox) onto the Kindle root.
+ * Download & stage a jailbreak payload (GitHub release or direct archive URL),
+ * or download & extract an external helper (like Shadow / SpringBreak) on PC.
  * @param {object} method Catalog method object
- * @param {string} kindleRoot
+ * @param {string | null} kindleRoot
  * @param {object} context { workDir, onLog }
  */
 async function installUsbJailbreakPayload(method, kindleRoot, context) {
-  const safeRoot = assertSafeKindleRoot(kindleRoot);
   const log = typeof context.onLog === 'function' ? context.onLog : () => {};
   const src = method.payloadSource;
-  if (!src || src.type !== 'github-release') {
-    throw new Error(`${method.name} does not have an automated GitHub payload source.`);
+  if (!src) {
+    throw new Error(`${method.name} does not have an automated download source.`);
   }
 
-  log(`Checking latest release for ${src.owner}/${src.repo}...`);
-  const asset = await resolveGithubReleaseAsset(src.owner, src.repo, src.assetPattern);
-  const cachePath = path.join(context.workDir, 'cache', `${method.id}_${asset.tag}_${asset.name}`);
+  let downloadUrl;
+  let archiveName;
+  let tag = 'latest';
 
-  log(`Downloading ${asset.name} (${asset.tag})...`);
-  await downloadFile(asset.downloadUrl, cachePath);
+  if (src.type === 'github-release') {
+    log(`Checking latest release for ${src.owner}/${src.repo}...`);
+    const asset = await resolveGithubReleaseAsset(src.owner, src.repo, src.assetPattern);
+    downloadUrl = asset.downloadUrl;
+    archiveName = `${method.id}_${asset.tag}_${asset.name}`;
+    tag = asset.tag;
+  } else if (src.type === 'direct-archive') {
+    downloadUrl = src.url;
+    archiveName = `${method.id}_${src.archiveName || 'payload.zip'}`;
+  } else {
+    throw new Error(`Unsupported payload source type: ${src.type}`);
+  }
+
+  const cachePath = path.join(context.workDir, 'cache', archiveName);
+  log(`Downloading ${archiveName}...`);
+  await downloadFile(downloadUrl, cachePath);
 
   const stageDir = path.join(context.workDir, 'staging', `${method.id}_extract`);
   log('Extracting payload locally on PC (safe staging)...');
   await extractArchive(cachePath, stageDir);
 
   const payloadDir = unwrapSingleRootFolder(stageDir);
+
+  if (method.automationType === 'external-helper') {
+    let exePath = null;
+    if (src.executablePattern) {
+      const findExe = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            const found = findExe(full);
+            if (found) return found;
+          } else if (entry.isFile() && src.executablePattern.test(entry.name)) {
+            return full;
+          }
+        }
+        return null;
+      };
+      exePath = findExe(payloadDir);
+    }
+    log(`${method.name} extracted to: ${payloadDir}`);
+    return {
+      mode: 'external-helper',
+      tag,
+      assetName: archiveName,
+      extractedDir: payloadDir,
+      exePath,
+    };
+  }
+
+  const safeRoot = assertSafeKindleRoot(kindleRoot);
   const targetDir = src.targetSubdir ? path.join(safeRoot, src.targetSubdir) : safeRoot;
 
   log(`Copying files (including hidden dotfiles) to ${targetDir}...`);
@@ -74,8 +115,9 @@ async function installUsbJailbreakPayload(method, kindleRoot, context) {
   log(`Copied ${stats.filesCopied} file(s) across ${stats.dirsCreated} folder(s).`);
 
   return {
-    tag: asset.tag,
-    assetName: asset.name,
+    mode: 'usb-payload',
+    tag,
+    assetName: archiveName,
     ...stats,
   };
 }

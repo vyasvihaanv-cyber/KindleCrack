@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('kindleApi', {
   identifySerial: (serial) => ipcRenderer.invoke('catalog:identifySerial', serial),
   matchJailbreaks: (profile) => ipcRenderer.invoke('catalog:matchJailbreaks', profile),
   getCatalog: () => ipcRenderer.invoke('catalog:getAll'),
+  syncOfficialRepo: () => ipcRenderer.invoke('catalog:syncOfficial'),
+  fetchMethodGuide: (methodId) => ipcRenderer.invoke('catalog:fetchGuide', methodId),
   cleanStrayUpdates: (rootPath) => ipcRenderer.invoke('usb:cleanStrayUpdates', rootPath),
   fillStorage: (rootPath, reserveMb) => ipcRenderer.invoke('usb:fillStorage', { rootPath, reserveMb }),
   cancelFillStorage: () => ipcRenderer.invoke('usb:cancelFill'),

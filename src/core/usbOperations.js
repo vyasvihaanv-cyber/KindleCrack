@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { hasKindleMarkers, inspectKindleFilesystem } = require('./deviceDetector');
 
-const FILLER_PREFIX = 'kindlemodder_filler_';
+const FILLER_PREFIX = 'kindlecrack_filler_';
 const FILLER_EXT = '.bin';
 
 /**
@@ -184,7 +184,7 @@ async function fillKindleStorage(targetRoot, options = {}) {
 }
 
 /**
- * Remove all filler files created by KindleModder from the Kindle root.
+ * Remove all filler files created by KindleCrack from the Kindle root.
  * @param {string} targetRoot
  */
 function cleanFillerFiles(targetRoot) {

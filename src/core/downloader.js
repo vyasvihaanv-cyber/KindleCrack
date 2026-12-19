@@ -4,7 +4,7 @@ const { execFile } = require('child_process');
 const AdmZip = require('adm-zip');
 const tar = require('tar');
 
-const USER_AGENT = 'KindleModder/1.0 (https://kindlemodding.org companion)';
+const USER_AGENT = 'KindleCrack/1.0 (https://kindlemodding.org companion)';
 
 /**
  * Fetch JSON metadata from GitHub Releases API for a given repo.

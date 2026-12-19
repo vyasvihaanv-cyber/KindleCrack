@@ -1,5 +1,5 @@
 {
-  "name": "kindlemodder",
+  "name": "kindlecrack",
   "version": "1.0.0",
   "description": "Automated desktop companion for the kindlemodding.org Kindle jailbreaking and post-jailbreak workflow",
   "main": "src/main/main.js",
@@ -9,8 +9,8 @@
     "build:win": "electron-builder --win"
   },
   "build": {
-    "appId": "org.kindlemodding.kindlemodder",
-    "productName": "KindleModder",
+    "appId": "org.kindlemodding.kindlecrack",
+    "productName": "KindleCrack",
     "directories": {
       "output": "release"
     },

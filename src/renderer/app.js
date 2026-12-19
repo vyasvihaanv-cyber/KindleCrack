@@ -1,7 +1,7 @@
 const state = {
   detection: null,
   customRootPath: null,
-  catalog: { models: [], methods: [] },
+  catalog: { models: [], methods: [], lastSyncedAt: null },
   match: null,
   selectedMethodId: null,
   busy: false,
@@ -14,6 +14,8 @@ const els = {
   storageWrap: document.getElementById('storageWrap'),
   storageFillBar: document.getElementById('storageFillBar'),
   storageLabel: document.getElementById('storageLabel'),
+  btnSyncOfficial: document.getElementById('btnSyncOfficial'),
+  syncStatusBadge: document.getElementById('syncStatusBadge'),
   btnRefreshUsb: document.getElementById('btnRefreshUsb'),
   btnPickFolder: document.getElementById('btnPickFolder'),
   btnEject: document.getElementById('btnEject'),
@@ -86,6 +88,81 @@ function formatMb(bytes) {
   return Math.round(bytes / (1024 * 1024));
 }
 
+function populateCatalogDropdowns() {
+  const prevModel = els.selectModel.value;
+  els.selectModel.innerHTML = '<option value="">Auto-detect from Serial</option>';
+  for (const model of state.catalog.models) {
+    const opt = document.createElement('option');
+    opt.value = model.id;
+    opt.textContent = `${model.id} — ${model.name}`;
+    els.selectModel.appendChild(opt);
+  }
+  if (prevModel) els.selectModel.value = prevModel;
+
+  const prevMethod = state.selectedMethodId || els.selectMethodOverride.value;
+  els.selectMethodOverride.innerHTML = '';
+  for (const method of state.catalog.methods) {
+    const opt = document.createElement('option');
+    opt.value = method.id;
+    opt.textContent = method.name;
+    els.selectMethodOverride.appendChild(opt);
+  }
+
+  if (prevMethod && state.catalog.methods.some((m) => m.id === prevMethod)) {
+    state.selectedMethodId = prevMethod;
+    els.selectMethodOverride.value = prevMethod;
+  } else if (state.catalog.methods[0]) {
+    state.selectedMethodId = state.catalog.methods[0].id;
+    els.selectMethodOverride.value = state.selectedMethodId;
+  }
+
+  const count = state.catalog.methods.length;
+  if (state.catalog.lastSyncedAt) {
+    const when = new Date(state.catalog.lastSyncedAt).toLocaleTimeString();
+    els.syncStatusBadge.textContent = `Synced (${count} breaks • ${when})`;
+    els.syncStatusBadge.className = 'badge good';
+  } else {
+    els.syncStatusBadge.textContent = `Bundled (${count} breaks)`;
+    els.syncStatusBadge.className = 'badge';
+  }
+}
+
+async function syncOfficialCatalogFromRepo(quiet = false) {
+  try {
+    els.btnSyncOfficial.disabled = true;
+    els.btnSyncOfficial.textContent = 'Syncing...';
+    const updated = await window.kindleApi.syncOfficialRepo();
+    state.catalog = updated;
+    populateCatalogDropdowns();
+    if (state.selectedMethodId) {
+      await refreshSelectedMethodGuide(state.selectedMethodId);
+    }
+    if (els.inputFirmware.value.trim()) {
+      await runMatchWizard();
+    } else {
+      renderSelectedMethod();
+    }
+  } catch (err) {
+    if (!quiet) {
+      appendLog('warn', `Could not sync official repo (using cached/bundled breaks): ${err.message}`);
+    }
+  } finally {
+    els.btnSyncOfficial.disabled = false;
+    els.btnSyncOfficial.textContent = 'Sync Official Breaks';
+  }
+}
+
+async function refreshSelectedMethodGuide(methodId) {
+  if (!methodId) return;
+  const refreshed = await window.kindleApi.fetchMethodGuide(methodId);
+  if (!refreshed) return;
+  const idx = state.catalog.methods.findIndex((m) => m.id === methodId);
+  if (idx >= 0) {
+    state.catalog.methods[idx] = refreshed;
+    renderSelectedMethod();
+  }
+}
+
 function updateUsbButtons() {
   const rootPath = getActiveRootPath();
   const hasRoot = Boolean(rootPath) && !state.busy;
@@ -152,7 +229,7 @@ async function refreshDevice() {
       els.connectionText.textContent = 'Connected (MTP Mode)';
       els.deviceMeta.textContent = `${p.model ? `${p.model.id} — ${p.model.name}` : p.volumeName}${
         p.serial ? ` • S/N: ${p.serial}` : ''
-      } (MTP has no drive letter — browser exploits like Véra/Sanctuary work directly on-device)`;
+      } (MTP has no drive letter — browser or Shadow MTP exploits work directly)`;
       els.storageWrap.classList.add('hidden');
       if (p.serial && !els.inputSerial.value.trim()) {
         els.inputSerial.value = p.serial;
@@ -184,7 +261,7 @@ async function handleSerialChanged() {
       els.selectModel.value = model.id;
     }
   } else {
-    els.serialModelHint.textContent = 'Serial prefix not in local table — select Model Override if known.';
+    els.serialModelHint.textContent = 'Serial prefix not found — select Model Override if known.';
   }
 }
 
@@ -207,6 +284,7 @@ async function runMatchWizard() {
   if (res.recommended) {
     state.selectedMethodId = res.recommended.id;
     els.selectMethodOverride.value = res.recommended.id;
+    await refreshSelectedMethodGuide(res.recommended.id);
   }
 
   renderMatchResult();
@@ -228,12 +306,19 @@ function renderMatchResult() {
 
   const m = res.recommended;
   const alts = res.alternatives.map((a) => a.name).join(', ');
+  const modeBadge =
+    m.automationType === 'on-device-browser'
+      ? 'On-Device Browser'
+      : m.automationType === 'external-helper'
+      ? 'PC Helper + Automated Download'
+      : 'USB Automated';
+
   els.matchResultBody.innerHTML = `
     <div class="badge-row">
       <span class="badge good">Recommended: ${m.name}</span>
-      <span class="badge">${m.automationType === 'on-device-browser' ? 'On-Device Browser' : 'USB Automated'}</span>
+      <span class="badge">${modeBadge}</span>
       ${m.requiresAds ? '<span class="badge warn">Requires Lockscreen Ads</span>' : ''}
-      ${m.usesModernStack ? '<span class="badge good">Includes KPM / Auto-Hotfix</span>' : ''}
+      ${m.usesModernStack ? '<span class="badge good">Modern Stack (KPM)</span>' : ''}
     </div>
     <p class="muted" style="margin-top:10px">${m.summary}</p>
     ${alts ? `<p class="muted" style="margin-top:8px"><strong>Alternatives:</strong> ${alts}</p>` : ''}
@@ -255,12 +340,14 @@ function renderSelectedMethod() {
   els.jbTitle.textContent = method.name;
   els.jbSummary.textContent = method.summary;
 
-  const canRunUsb =
-    (method.automationType === 'usb-payload' || method.automationType === 'usb-adbreak') &&
-    Boolean(getActiveRootPath()) &&
-    !state.busy;
+  const isExternalHelper = method.automationType === 'external-helper';
+  const isUsbCopy =
+    method.automationType === 'usb-payload' || method.automationType === 'usb-adbreak';
+  const canRun =
+    !state.busy &&
+    (isExternalHelper || (isUsbCopy && Boolean(getActiveRootPath())));
 
-  els.btnRunJailbreak.disabled = !canRunUsb;
+  els.btnRunJailbreak.disabled = !canRun;
 
   if (method.automationType === 'usb-adbreak') {
     els.btnRunJailbreak.textContent = 'Run Automated AdBreak Injection';
@@ -269,11 +356,15 @@ function renderSelectedMethod() {
   } else if (method.automationType === 'usb-payload') {
     els.btnRunJailbreak.textContent = `Download & Copy ${method.name} to Kindle`;
     els.jbAutomationBox.innerHTML =
-      `<strong>Automated USB Flow:</strong> Downloads the latest official <code>${method.name}</code> release, extracts safely on PC, and copies all files (including hidden dotfiles like <code>.active_content_sandbox</code>) to your Kindle root.`;
+      `<strong>Automated USB Flow:</strong> Downloads the latest official <code>${method.name}</code> archive, extracts safely on PC, and copies all files (including hidden dotfiles) to your Kindle root.`;
+  } else if (isExternalHelper) {
+    els.btnRunJailbreak.textContent = `Download & Open ${method.name} Helper`;
+    els.jbAutomationBox.innerHTML =
+      `<strong>PC Helper Flow:</strong> Downloads and extracts the latest official <code>${method.name}</code> Windows package and opens the folder so you can run it directly.`;
   } else {
     els.btnRunJailbreak.textContent = 'On-Device Method (No USB Copy Needed)';
     els.jbAutomationBox.innerHTML =
-      `<strong>On-Device Exploit:</strong> This method runs directly in the Kindle browser/library. Use Step 2 to clean/block OTAs if needed, then follow the checklist on the right.`;
+      '<strong>On-Device Exploit:</strong> This method runs directly in the Kindle browser/library. Use Step 2 to clean/block OTAs if needed, then follow the checklist on the right.';
   }
 
   els.jbChecklist.innerHTML = '';
@@ -300,25 +391,7 @@ async function withBusy(fn) {
 
 async function init() {
   state.catalog = await window.kindleApi.getCatalog();
-
-  for (const model of state.catalog.models) {
-    const opt = document.createElement('option');
-    opt.value = model.id;
-    opt.textContent = `${model.id} — ${model.name}`;
-    els.selectModel.appendChild(opt);
-  }
-
-  for (const method of state.catalog.methods) {
-    const opt = document.createElement('option');
-    opt.value = method.id;
-    opt.textContent = method.name;
-    els.selectMethodOverride.appendChild(opt);
-  }
-
-  if (state.catalog.methods[0]) {
-    state.selectedMethodId = state.catalog.methods[0].id;
-    els.selectMethodOverride.value = state.selectedMethodId;
-  }
+  populateCatalogDropdowns();
 
   window.kindleApi.onLog((entry) => appendLog(entry.level, entry.message));
   window.kindleApi.onProgress((p) => {
@@ -329,13 +402,14 @@ async function init() {
     }
   });
 
-  // Tab navigation
   document.querySelectorAll('.step-tab').forEach((tab) => {
     tab.addEventListener('click', () => switchStep(tab.dataset.step));
   });
   document.getElementById('btnNextToPrep').addEventListener('click', () => switchStep(2));
   document.getElementById('btnNextToJailbreak').addEventListener('click', () => switchStep(3));
   document.getElementById('btnNextToPost').addEventListener('click', () => switchStep(4));
+
+  els.btnSyncOfficial.addEventListener('click', () => syncOfficialCatalogFromRepo(false));
 
   els.btnRefreshUsb.addEventListener('click', () => {
     state.customRootPath = null;
@@ -360,9 +434,10 @@ async function init() {
 
   els.inputSerial.addEventListener('input', handleSerialChanged);
   els.btnMatch.addEventListener('click', runMatchWizard);
-  els.selectMethodOverride.addEventListener('change', (e) => {
+  els.selectMethodOverride.addEventListener('change', async (e) => {
     state.selectedMethodId = e.target.value;
     renderSelectedMethod();
+    await refreshSelectedMethodGuide(state.selectedMethodId);
   });
 
   els.btnOpenGuide.addEventListener('click', () => {
@@ -421,6 +496,7 @@ async function init() {
   });
 
   await refreshDevice();
+  syncOfficialCatalogFromRepo(true);
   setInterval(() => {
     if (!state.busy && !state.customRootPath) refreshDevice();
   }, 5000);

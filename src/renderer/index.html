@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self';" />
-  <title>KindleModder — kindlemodding.org Automation</title>
+  <title>KindleCrack — kindlemodding.org Automation</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -12,9 +12,9 @@
     <!-- Top Device Bar -->
     <header class="device-bar">
       <div class="brand">
-        <div class="brand-mark">KM</div>
+        <div class="brand-mark">KC</div>
         <div>
-          <h1>KindleModder</h1>
+          <h1>KindleCrack</h1>
           <span class="subtitle">Automated <code>kindlemodding.org</code> Companion</span>
         </div>
       </div>
@@ -36,6 +36,7 @@
       </div>
 
       <div class="device-actions">
+        <button class="btn secondary" id="btnSyncOfficial" title="Update available breaks and methods from KindleModding/kindlemodding.github.io">Sync Official Breaks</button>
         <button class="btn secondary" id="btnRefreshUsb">Refresh USB</button>
         <button class="btn secondary" id="btnPickFolder">Pick Folder</button>
         <button class="btn warning" id="btnEject" disabled>Safe Eject</button>
@@ -112,7 +113,10 @@
           </div>
 
           <div class="card" id="matchResultCard">
-            <h2>Recommended Jailbreak</h2>
+            <div class="row-between">
+          <h2>Recommended Jailbreak</h2>
+          <span class="badge" id="syncStatusBadge">Official Catalog</span>
+        </div>
             <div id="matchResultBody" class="empty-state">
               Enter your firmware version (and serial) to match the official <code>kindlemodding.org</code> exploit.
             </div>

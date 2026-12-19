@@ -13,7 +13,7 @@ const {
 const { replaceAdDetailsHtml } = require('../src/core/adbreakHelper');
 
 function makeTempKindleRoot() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kindlemodder-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kindlecrack-test-'));
   fs.mkdirSync(path.join(dir, 'documents'));
   fs.mkdirSync(path.join(dir, 'system'));
   return dir;
@@ -31,8 +31,8 @@ test('assertSafeKindleRoot rejects system drive root and non-Kindle directories'
 });
 
 test('copyRecursiveSync preserves hidden dotfiles and directories', () => {
-  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'km-src-'));
-  const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'km-dest-'));
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'kc-src-'));
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'kc-dest-'));
   try {
     fs.mkdirSync(path.join(src, '.active_content_sandbox', 'nested'), { recursive: true });
     fs.writeFileSync(path.join(src, '.active_content_sandbox', 'nested', 'payload.js'), 'ok');
@@ -83,7 +83,7 @@ test('createLegacyOtaBlocker creates update.bin.tmp.partial folder idempotently'
 });
 
 test('replaceAdDetailsHtml replaces every nested details.html with adbreak.html', () => {
-  const assets = fs.mkdtempSync(path.join(os.tmpdir(), 'km-assets-'));
+  const assets = fs.mkdtempSync(path.join(os.tmpdir(), 'kc-assets-'));
   try {
     fs.mkdirSync(path.join(assets, 'ad1'), { recursive: true });
     fs.mkdirSync(path.join(assets, 'ad2', 'sub'), { recursive: true });

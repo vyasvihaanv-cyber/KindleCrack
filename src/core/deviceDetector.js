@@ -124,7 +124,7 @@ function inspectKindleFilesystem(rootPath) {
         result.strayUpdateFiles.push(name);
       }
 
-      if (/^kindlemodder_filler_\d+\.bin$/i.test(name) && entry.isFile()) {
+      if (/^(kindlecrack|kindlemodder)_filler_\d+\.bin$/i.test(name) && entry.isFile()) {
         try {
           const stat = fs.statSync(fullPath);
           result.fillerFiles.push({ name, size: stat.size });
