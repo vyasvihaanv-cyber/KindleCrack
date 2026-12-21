@@ -48,19 +48,17 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build Android APKs
+      - name: Build Android APK
         working-directory: android
         run: |
           ./gradlew testDebugUnitTest assembleDebug assembleRelease
-          TAG="${GITHUB_REF_NAME:-v2.0.0}"
-          cp app/build/outputs/apk/debug/app-debug.apk "KindleCrack-${TAG}-debug.apk"
+          TAG="${GITHUB_REF_NAME:-v2.1.0}"
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk "KindleCrack-${TAG}.apk"
-          elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-            cp app/build/outputs/apk/release/app-release-unsigned.apk "KindleCrack-${TAG}-unsigned.apk"
+            cp app/build/outputs/apk/release/app-release.apk "KindleCrack-${TAG}-Android.apk"
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk "KindleCrack-${TAG}-Android.apk"
           fi
       - uses: softprops/action-gh-release@v2
         with:
-          files: android/KindleCrack-*.apk
-          generate_release_notes: true
+          files: android/KindleCrack-*-Android.apk
 
