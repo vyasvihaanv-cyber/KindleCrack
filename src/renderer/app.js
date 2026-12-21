@@ -1,7 +1,7 @@
 const state = {
   detection: null,
   customRootPath: null,
-  catalog: { models: [], methods: [], lastSyncedAt: null, appVersion: '2.0.0' },
+  catalog: { models: [], methods: [], lastSyncedAt: null, appVersion: '2.1.0' },
   extras: { homebrew: [], koreaderPresets: [], koplugins: [] },
   recoveryGuides: [],
   profiles: [],

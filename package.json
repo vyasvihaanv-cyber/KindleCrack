@@ -1,6 +1,6 @@
 {
   "name": "kindlecrack",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Automated desktop companion for the kindlemodding.org Kindle jailbreaking and post-jailbreak workflow",
   "main": "src/main/main.js",
   "scripts": {

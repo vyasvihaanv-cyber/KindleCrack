@@ -18,3 +18,17 @@ npm test
 npm start
 npm run build:win   # or build:mac / build:linux
 ```
+
+## Android Companion App (`android/`)
+Native Kotlin + Jetpack Compose companion app with full feature parity to KindleCrack v2.0.0:
+- **USB-OTG Mass Storage & 2024+ MTP**: Uses Storage Access Framework for Mass Storage Kindles and native `android.mtp.MtpDevice` for modern MTP Kindles (PW6, KT6, Colorsoft, Scribe).
+- **Mobile Hotspot / LAN Helper Server + QR Codes**: Serves an E-Ink-friendly launcher page and staged downloads directly from your Android phone.
+- **Full Toolkit**: Express 1-Click Pre/Post-JB, Auto-Resume on reconnect, Live Official Repo Sync (reusing `src/core/official-*.json`), AdBreak, Hotfix/KUAL/MRPI/KOReader, Homebrew Store, Scriptlets, Grayscale Screensaver Converter, Fonts, Books, Cover & `collection.lua` Repair, SSH Bridge, `.bin` Inspector/Unpacker, Recovery Wizard, Multi-Kindle Profiles, Dark & E-Ink Light Themes.
+
+### Build & Test Android App
+```bash
+cd android
+./gradlew testDebugUnitTest assembleDebug
+```
+APKs are generated under `android/app/build/outputs/apk/`.
+
